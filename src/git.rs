@@ -80,7 +80,7 @@ pub fn last_commit() -> Result<String, String> {
 
 fn tracked_files(commit: &str, paths: &[String]) -> Result<Vec<ChangedFile>, String> {
     let options = ["diff", "--name-status", "-z", "--find-renames", "--relative", "--diff-filter=d", commit];
-    let output = text(git(&options, paths)?)?;
+    let output = names(git(&options, paths)?);
     let mut fields = output.split_terminator('\0');
     let mut files = Vec::new();
     while let (Some(status), Some(old_path)) = (fields.next(), fields.next()) {
@@ -103,7 +103,7 @@ fn tracked_files(commit: &str, paths: &[String]) -> Result<Vec<ChangedFile>, Str
 /// person, or not even in the current folder. So this looks at the whole repository.
 pub fn moved_files(commit: &str, options: &[&str]) -> Result<HashMap<String, String>, String> {
     let find_moved = ["-c", "diff.relative=false", "diff", "--name-status", "-z", "--find-renames", "--diff-filter=R"];
-    let output = text(git(&[&find_moved, options, &[commit]].concat(), &[])?)?;
+    let output = names(git(&[&find_moved, options, &[commit]].concat(), &[])?);
     let folder = current_folder()?;
     // Three fields for each file: the status, the old path and the new one.
     let fields: Vec<_> = output.split_terminator('\0').collect();
@@ -121,7 +121,7 @@ pub fn current_folder() -> Result<String, String> {
 }
 
 fn new_files(paths: &[String]) -> Result<Vec<ChangedFile>, String> {
-    let output = text(git(&["ls-files", "--others", "--exclude-standard", "-z"], paths)?)?;
+    let output = names(git(&["ls-files", "--others", "--exclude-standard", "-z"], paths)?);
     let is_copy = |path: &&str| path.split('/').any(|name| name.starts_with(COPY_PREFIX));
     let paths = output.split_terminator('\0').filter(|path| !is_copy(path));
     Ok(paths.map(|path| ChangedFile { path: path.to_string(), before: None }).collect())
@@ -151,5 +151,15 @@ fn result(output: io::Result<Output>) -> Result<Vec<u8>, String> {
 }
 
 pub fn text(output: Vec<u8>) -> Result<String, String> {
-    String::from_utf8(output).map_err(|_| "a file name is not UTF-8".to_string())
+    String::from_utf8(output).map_err(|_| "what git says is not UTF-8".to_string())
+}
+
+/// A list of files. One strange name must not stop the others, so it gets a mark in place of what is
+/// not UTF-8.
+pub fn names(output: Vec<u8>) -> String {
+    String::from_utf8_lossy(&output).into_owned()
+}
+
+pub fn is_strange_name(path: &str) -> bool {
+    path.contains(char::REPLACEMENT_CHARACTER)
 }

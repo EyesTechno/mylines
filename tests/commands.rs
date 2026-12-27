@@ -98,6 +98,28 @@ fn a_file_that_moved_to_another_folder_keeps_its_old_lines() {
     }
 }
 
+/// Only Linux lets a file have such a name.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_name_that_is_not_utf_8_does_not_stop_the_other_files() {
+    use std::os::unix::ffi::OsStrExt;
+    let repository = Repository::with_old_code("strange_name");
+    let name = std::ffi::OsStr::from_bytes(b"strange\xe9.rs");
+    fs::write(repository.0.join(name), "fn a( ) {}\n").unwrap();
+    repository.write("code.rs", &OLD_CODE.replace("let b=2;", "let b=5;"));
+    repository.git(&["add", "--all"]);
+    for staged in [&["--staged"][..], &[]] {
+        let output = repository.run(&[&["--check", RUSTFMT], staged].concat());
+        assert_eq!(output_of(&output), "code.rs:3\n", "{}", error_of(&output));
+        assert!(error_of(&output).contains("not formatted, because its name is not UTF-8"), "{}", error_of(&output));
+    }
+    let program = env!("CARGO_BIN_EXE_mylines");
+    let output =
+        std::process::Command::new(program).arg(RUSTFMT).arg(name).current_dir(&repository.0).output().unwrap();
+    assert_eq!(output.status.code(), Some(2));
+    assert!(error_of(&output).contains("is not UTF-8"), "{}", error_of(&output));
+}
+
 #[test]
 fn only_the_given_paths_are_read() {
     let repository = Repository::with_old_code("paths");
