@@ -2,8 +2,9 @@
 //! equal lines, there are several good answers, and the person expects the one of git.
 
 use crate::disk::TemporaryFolder;
-use crate::git;
+use crate::git::{self, TextBefore};
 use crate::lines;
+use std::borrow::Cow;
 use std::cell::OnceCell;
 use std::collections::HashSet;
 use std::ops::Range;
@@ -40,23 +41,37 @@ pub struct Differ {
 /// The text before the changes of the person, to compare others with it.
 pub struct Before<'a> {
     text: &'a [u8],
+    has_any_line_ending: bool,
     differ: &'a Differ,
     folder: OnceCell<TemporaryFolder>,
 }
 
 impl<'a> Before<'a> {
-    pub fn new(text: &'a [u8], differ: &'a Differ) -> Self {
-        Before { text, differ, folder: OnceCell::new() }
+    pub fn new(before: &'a TextBefore, differ: &'a Differ) -> Self {
+        let TextBefore { text, has_any_line_ending } = before;
+        Before { text, has_any_line_ending: *has_any_line_ending, differ, folder: OnceCell::new() }
+    }
+
+    pub fn is_same(&self, text: &[u8]) -> bool {
+        self.text == &*self.as_git_sees(text)
+    }
+
+    fn as_git_sees<'b>(&self, text: &'b [u8]) -> Cow<'b, [u8]> {
+        match self.has_any_line_ending {
+            true => Cow::Owned(lines::to_lf(text)),
+            false => Cow::Borrowed(text),
+        }
     }
 
     /// For each line of `text`, if it is of the person.
     pub fn touched_lines(&self, text: &[u8]) -> Result<Vec<bool>, String> {
-        let text_lines = lines::split(text);
+        let text = self.as_git_sees(text);
+        let text_lines = lines::split(&text);
         if let Some(is_touched) = without_doubts(&lines::split(self.text), &text_lines) {
             return Ok(is_touched);
         }
         let mut is_touched = vec![false; text_lines.len()];
-        for added in added_lines(&self.compare(text)?) {
+        for added in added_lines(&self.compare(&text)?) {
             is_touched[added].fill(true);
         }
         Ok(is_touched)
@@ -141,7 +156,8 @@ mod tests {
     /// `x` is a line of the person, and `.` an old one.
     fn touched(before: &str, after: &str, algorithm: &str) -> String {
         let differ = Differ { algorithm: OnceLock::from(algorithm.to_string()) };
-        let is_touched = Before::new(before.as_bytes(), &differ).touched_lines(after.as_bytes()).unwrap();
+        let before = TextBefore { text: before.into(), has_any_line_ending: false };
+        let is_touched = Before::new(&before, &differ).touched_lines(after.as_bytes()).unwrap();
         is_touched.into_iter().map(|is_touched| if is_touched { 'x' } else { '.' }).collect()
     }
 

@@ -124,11 +124,14 @@ fn first_lines(message: &[u8]) -> String {
     lines.join("\n  ")
 }
 
-/// Some formatters write `\n` always. In a file with `\r\n`, that would change every line.
+/// Some formatters write `\n` always, and others repeat the ending of the first line. In a file with
+/// both, the lines get the most common one.
 fn with_line_endings_of(original: &[u8], formatted: Vec<u8>) -> Vec<u8> {
-    match lines::uses_crlf(original) && !lines::uses_crlf(&formatted) {
-        true => lines::to_crlf(&formatted),
-        false => formatted,
+    let has_both = lines::uses_crlf(original) && !lines::uses_mostly_crlf(original);
+    match (lines::uses_mostly_crlf(original), lines::uses_crlf(&formatted)) {
+        (true, false) => lines::to_crlf(&formatted),
+        (false, true) if has_both => lines::to_lf(&formatted),
+        _ => formatted,
     }
 }
 
@@ -202,5 +205,12 @@ mod tests {
     fn the_line_endings_of_the_file_stay() {
         assert_eq!(with_line_endings_of(b"a\r\nb", b"a\nb\n".to_vec()), b"a\r\nb\r\n");
         assert_eq!(with_line_endings_of(b"a\nb", b"a\nb\n".to_vec()), b"a\nb\n");
+    }
+
+    #[test]
+    fn with_two_line_endings_the_most_common_one_wins() {
+        assert_eq!(with_line_endings_of(b"a\nb\r\nc\n", b"a\nb\nc\n".to_vec()), b"a\nb\nc\n");
+        assert_eq!(with_line_endings_of(b"a\r\nb\nc\n", b"a\r\nb\r\nc\r\n".to_vec()), b"a\nb\nc\n");
+        assert_eq!(with_line_endings_of(b"a\nb\r\nc\r\n", b"a\nb\nc\n".to_vec()), b"a\r\nb\r\nc\r\n");
     }
 }

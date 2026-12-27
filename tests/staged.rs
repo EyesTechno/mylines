@@ -14,10 +14,6 @@ impl Repository {
         self.git(&["add", name]);
     }
 
-    fn git_output(&self, arguments: &[&str]) -> String {
-        output_of(&Command::new("git").args(arguments).current_dir(&self.0).output().unwrap())
-    }
-
     fn staged(&self, name: &str) -> String {
         self.git_output(&["show", &format!(":{name}")])
     }

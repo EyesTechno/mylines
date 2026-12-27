@@ -4,6 +4,7 @@ mod repository;
 
 use repository::{error_of, output_of, Repository, OLD_CODE, RUSTFMT};
 use std::fs;
+use std::process::Command;
 
 #[test]
 fn only_the_changed_line_gets_format_and_it_fits_in_its_block() {
@@ -99,11 +100,76 @@ fn a_file_that_moved_to_another_folder_keeps_its_old_lines() {
 }
 
 #[test]
+fn a_file_that_moved_without_git_keeps_its_old_lines() {
+    let repository = Repository::new("moved_by_hand");
+    repository.write("lib/code.rs", OLD_CODE);
+    repository.commit();
+    fs::remove_file(repository.0.join("lib/code.rs")).unwrap();
+    repository.write("src/[code].rs", &OLD_CODE.replace("let b=2;", "let b=5;"));
+    repository.write("src/new.rs", "fn a( ) {}\n");
+    assert_eq!(output_of(&repository.run(&["--check", RUSTFMT, "src"])), "src/[code].rs:3\nsrc/new.rs:1\n");
+    assert_eq!(output_of(&repository.run_in("src", &["--check", RUSTFMT])), "[code].rs:3\nnew.rs:1\n");
+    assert_eq!(repository.git_output(&["status", "--porcelain"]), " D lib/code.rs\n?? src/\n");
+}
+
+/// Only Linux lets a file have such a name.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_name_that_is_not_utf_8_does_not_stop_the_other_files() {
+    use std::os::unix::ffi::OsStrExt;
+    let repository = Repository::with_old_code("strange_name");
+    let name = std::ffi::OsStr::from_bytes(b"strange\xe9.rs");
+    fs::write(repository.0.join(name), "fn a( ) {}\n").unwrap();
+    repository.write("code.rs", &OLD_CODE.replace("let b=2;", "let b=5;"));
+    repository.git(&["add", "--all"]);
+    for staged in [&["--staged"][..], &[]] {
+        let output = repository.run(&[&["--check", RUSTFMT], staged].concat());
+        assert_eq!(output_of(&output), "code.rs:3\n", "{}", error_of(&output));
+        assert!(error_of(&output).contains("not formatted, because its name is not UTF-8"), "{}", error_of(&output));
+    }
+    let program = env!("CARGO_BIN_EXE_mylines");
+    let output =
+        std::process::Command::new(program).arg(RUSTFMT).arg(name).current_dir(&repository.0).output().unwrap();
+    assert_eq!(output.status.code(), Some(2));
+    assert!(error_of(&output).contains("is not UTF-8"), "{}", error_of(&output));
+}
+
+#[test]
 fn only_the_given_paths_are_read() {
     let repository = Repository::with_old_code("paths");
     repository.write("notes.txt", "this is not Rust\n");
     repository.write("src/new.rs", "fn a( ) {}\n");
     assert_eq!(output_of(&repository.run(&[RUSTFMT, "*.rs"])), "src/new.rs:1\n");
+}
+
+#[test]
+fn pre_commit_can_give_the_commit_where_the_changes_start() {
+    let repository = Repository::with_old_code("from_ref");
+    repository.write("code.rs", &OLD_CODE.replace("let b=2;", "let b=5;"));
+    repository.commit();
+    let mut command = Command::new(env!("CARGO_BIN_EXE_mylines"));
+    command.args(["--check", RUSTFMT, "code.rs"]).current_dir(&repository.0);
+    let output = command.env("PRE_COMMIT_FROM_REF", "HEAD~1").output().unwrap();
+    assert_eq!((output.status.code(), output_of(&output).as_str()), (Some(1), "code.rs:3\n"));
+}
+
+/// Without this, a name with a mistake looks like a file where all is well.
+#[test]
+fn a_path_that_cannot_have_changes_is_an_error() {
+    let repository = Repository::with_old_code("wrong_paths");
+    repository.write("src/new.rs", "fn a() {}\n");
+    let missing = repository.run(&[RUSTFMT, "cod.rs"]);
+    assert_eq!(error_of(&missing), "mylines: 'cod.rs' does not exist\n");
+    assert_eq!(missing.status.code(), Some(2));
+    assert!(error_of(&repository.run_in("src", &[RUSTFMT, "../code.rs"])).contains("not inside the current folder"));
+}
+
+#[test]
+fn a_deleted_file_and_a_pattern_without_files_are_not_errors() {
+    let repository = Repository::with_old_code("empty_paths");
+    fs::remove_file(repository.0.join("code.rs")).unwrap();
+    let output = repository.run(&[RUSTFMT, "code.rs", "*.txt"]);
+    assert_eq!((output.status.code(), error_of(&output).as_str()), (Some(0), ""));
 }
 
 #[test]
@@ -137,6 +203,28 @@ fn line_endings_that_git_does_not_see_as_a_change_are_not_one() {
     repository.git(&["config", "core.autocrlf", "true"]);
     let code = OLD_CODE.replace("let b=2;", "let b=5;");
     assert_eq!(repository.formatted(&code), OLD_CODE.replace("let b=2;", "let b = 5;"));
+}
+
+/// Some editors save one line with another ending.
+#[test]
+fn a_line_with_another_ending_changes_no_other_line() {
+    let repository = Repository::new("two_line_endings");
+    let old_code = OLD_CODE.replace("let c=3;\n", "let c=3;\r\n");
+    repository.write("code.rs", &old_code);
+    repository.commit();
+    let code = old_code.replace("let b=2;", "let b=5;");
+    assert_eq!(repository.formatted(&code), old_code.replace("let b=2;", "let b = 5;"));
+}
+
+#[test]
+fn where_git_changes_the_line_endings_they_are_never_a_change() {
+    for (name, value) in [("mixed_autocrlf", "true"), ("mixed_input", "input")] {
+        let repository = Repository::with_old_code(name);
+        repository.git(&["config", "core.autocrlf", value]);
+        let old_code = OLD_CODE.replace('\n', "\r\n").replace("let c=3;\r\n", "let c=3;\n");
+        let code = old_code.replace("let b=2;", "let b=5;");
+        assert_eq!(repository.formatted(&code), old_code.replace("let b=2;", "let b = 5;"), "{value}");
+    }
 }
 
 /// `x( );` went up, so one of the two `y( );` is new, and only git says which one.

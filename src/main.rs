@@ -8,6 +8,7 @@ use std::thread;
 mod answer;
 mod choice;
 mod disk;
+mod editor;
 mod edits;
 mod formatter;
 mod git;
@@ -15,6 +16,7 @@ mod indent;
 mod lines;
 mod merge;
 mod options;
+mod paths;
 mod process;
 mod program;
 mod staged;
@@ -23,7 +25,7 @@ mod touched;
 use choice::Outcome;
 use disk::Replacement;
 use formatter::{Formatter, SameFormat};
-use git::ChangedFile;
+use git::{ChangedFile, TextBefore};
 use options::{Action, Options, HELP};
 use touched::{Before, Differ};
 
@@ -50,7 +52,11 @@ pub struct FileResult {
 const VERSION: &str = concat!("mylines ", env!("CARGO_PKG_VERSION"), "\n");
 const NEEDS_FORMAT: u8 = 1;
 const FAILURE: u8 = 2;
-/// A reason to leave a file alone. Some formatters would take the marks of git for text.
+/// `pre-commit run --from-ref` gives the files of some commits, which have no changes since the last one.
+const PRE_COMMIT_START_VARIABLE: &str = "PRE_COMMIT_FROM_REF";
+/// A reason to leave a file alone.
+pub const STRANGE_NAME: &str = "its name is not UTF-8";
+/// Another one, because some formatters would take the marks of git for text.
 pub const CONFLICT: &str = "it has a conflict";
 
 fn main() -> ExitCode {
@@ -64,19 +70,25 @@ fn main() -> ExitCode {
 }
 
 fn run() -> Result<u8, String> {
-    let options = match options::parse(std::env::args().skip(1))? {
+    let arguments: Result<Vec<_>, _> = std::env::args_os().skip(1).map(|argument| argument.into_string()).collect();
+    let arguments = arguments.map_err(|argument| format!("'{}' is not UTF-8", argument.to_string_lossy()))?;
+    let options = match options::parse(arguments.into_iter())? {
         Action::Help => return print(HELP).map(|()| 0),
         Action::Version => return print(VERSION).map(|()| 0),
         Action::Format(options) => options,
     };
+    paths::check(&options.paths)?;
+    let tools =
+        Tools { formatter: Formatter::new(&options.formatter, options.is_in_place)?, differ: Differ::default() };
+    if let Some(path) = &options.path_in_editor {
+        return editor::format(path, &tools, &options).map(|()| 0);
+    }
     if git::is_merging() {
         eprintln!(
             "mylines: nothing formatted, because this is a merge, and the lines of the other branch are not yours"
         );
         return Ok(0);
     }
-    let tools =
-        Tools { formatter: Formatter::new(&options.formatter, options.is_in_place)?, differ: Differ::default() };
     let results = match options.staged {
         true => staged::format(&tools, &options)?,
         false => format_in_folder(&tools, &options)?,
@@ -85,7 +97,8 @@ fn run() -> Result<u8, String> {
 }
 
 fn format_in_folder(tools: &Tools, options: &Options) -> Result<Vec<FileResult>, String> {
-    let files = git::changed_files(options.since.as_deref(), &options.paths)?;
+    let since = options.since.clone().or_else(|| std::env::var(PRE_COMMIT_START_VARIABLE).ok());
+    let files = git::changed_files(since.as_deref(), &options.paths)?;
     let finished = in_parallel(&files, |file| format_file(file, tools, options.check));
     let results = files.into_iter().zip(finished);
     Ok(results.map(|(file, finished)| FileResult { path: file.path, finished }).collect())
@@ -115,6 +128,9 @@ fn format_file(file: &ChangedFile, tools: &Tools, check: bool) -> Result<Finishe
     if file.has_conflict {
         return Ok(Finished::LeftAlone(CONFLICT.to_string()));
     }
+    if git::is_strange_name(&file.path) {
+        return Ok(Finished::LeftAlone(STRANGE_NAME.to_string()));
+    }
     let Some(current) = disk::read(&file.path)? else {
         return Ok(Finished::Nothing);
     };
@@ -128,14 +144,14 @@ fn format_file(file: &ChangedFile, tools: &Tools, check: bool) -> Result<Finishe
 }
 
 /// `None` if the text is the same as before, or if it is not a text.
-pub fn format_text(path: &str, before: &[u8], current: &[u8], tools: &Tools) -> Result<Option<Outcome>, String> {
-    if current == before || current.contains(&0) {
+pub fn format_text(path: &str, before: &TextBefore, current: &[u8], tools: &Tools) -> Result<Option<Outcome>, String> {
+    let before = Before::new(before, &tools.differ);
+    if before.is_same(current) || current.contains(&0) {
         return Ok(None);
     }
     let formatter = &tools.formatter;
     let formatted = formatter.format_code(path, current)?;
     let mut judge = SameFormat { formatter, path, formatted: &formatted, formatted_twice: None };
-    let before = Before::new(before, &tools.differ);
     choice::format_touched(|text| before.touched_lines(text), current, &formatted, &mut judge).map(Some)
 }
 
@@ -152,17 +168,21 @@ fn report(results: &[FileResult], check: bool) -> Result<u8, String> {
             Ok(Finished::LeftAlone(reason)) => eprintln!("mylines: {path} not formatted, because {reason}"),
             Ok(Finished::Formatted(outcome)) => {
                 if !outcome.changed.is_empty() {
-                    print(&format!("{path}:{}\n", line_numbers(&outcome.changed)))?;
+                    print(format!("{path}:{}\n", line_numbers(&outcome.changed)))?;
                     code = if check { code.max(NEEDS_FORMAT) } else { code };
                 }
-                if !outcome.left.is_empty() {
-                    let left = line_numbers(&outcome.left);
-                    eprintln!("mylines: {path}:{left} not formatted, because too many other lines would change");
-                }
+                say_what_is_left(path, outcome);
             }
         }
     }
     Ok(code)
+}
+
+pub fn say_what_is_left(path: &str, outcome: &Outcome) {
+    if !outcome.left.is_empty() {
+        let left = line_numbers(&outcome.left);
+        eprintln!("mylines: {path}:{left} not formatted, because too many other lines would change");
+    }
 }
 
 /// `3,8-10` for people, who count from 1.
@@ -182,9 +202,9 @@ fn line_numbers(ranges: &[Range<usize>]) -> String {
 }
 
 /// `mylines ... | head -1` closes the pipe early, and that is not a failure.
-fn print(text: &str) -> Result<(), String> {
+pub fn print(text: impl AsRef<[u8]>) -> Result<(), String> {
     let mut output = io::stdout();
-    match output.write_all(text.as_bytes()).and_then(|()| output.flush()) {
+    match output.write_all(text.as_ref()).and_then(|()| output.flush()) {
         Err(error) if error.kind() == io::ErrorKind::BrokenPipe => std::process::exit(0),
         written => written.map_err(|error| error.to_string()),
     }
