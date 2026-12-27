@@ -1,0 +1,16 @@
+[package]
+name = "mylines"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.83"
+description = "Run any code formatter, but only on the lines that you changed"
+license = "MIT"
+repository = "https://github.com/EyesTechno/mylines"
+keywords = ["cli", "formatter", "git", "diff", "legacy"]
+categories = ["command-line-utilities", "development-tools"]
+
+[profile.release]
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

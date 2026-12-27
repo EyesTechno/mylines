@@ -1,0 +1,56 @@
+//! The command line.
+
+pub const HELP: &str = "\
+Run any code formatter, but only on the lines that you changed.
+
+  mylines \"black -q -\" '*.py'
+  mylines \"npx prettier --stdin-filepath {}\" src/
+  mylines --check --since origin/main \"gofmt\" '*.go'
+
+Usage: mylines [OPTIONS] FORMATTER [PATH...]
+
+FORMATTER is a command that reads the code and writes it with format. {} is the path of the file.
+PATH is a file, a folder or a pattern of git. Without it, all the changed files of this folder.
+
+      --since REF    also the lines that this branch changed since it left REF, such as origin/main
+      --check        change nothing, and exit with 1 if a line of yours needs format
+  -h, --help
+  -V, --version
+";
+
+#[derive(Debug)]
+pub enum Action {
+    Help,
+    Version,
+    Format(Options),
+}
+
+#[derive(Debug, Default)]
+pub struct Options {
+    pub formatter: String,
+    pub paths: Vec<String>,
+    pub since: Option<String>,
+    pub check: bool,
+}
+
+pub fn parse(arguments: impl Iterator<Item = String>) -> Result<Action, String> {
+    let mut options = Options::default();
+    let mut words = Vec::new();
+    let mut arguments = arguments;
+    while let Some(argument) = arguments.next() {
+        match argument.as_str() {
+            "-h" | "--help" => return Ok(Action::Help),
+            "-V" | "--version" => return Ok(Action::Version),
+            "--check" => options.check = true,
+            "--since" => options.since = Some(arguments.next().ok_or("--since needs a branch or a commit")?),
+            option if option.starts_with('-') => {
+                return Err(format!("unknown option '{option}'. See mylines --help"));
+            }
+            _ => words.push(argument),
+        }
+    }
+    let mut words = words.into_iter();
+    options.formatter = words.next().ok_or("which formatter? For example: mylines \"black -q -\" '*.py'")?;
+    options.paths = words.collect();
+    Ok(Action::Format(options))
+}

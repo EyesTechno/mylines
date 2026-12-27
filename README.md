@@ -1,0 +1,91 @@
+# mylines
+
+Runs any code formatter, but **only on the lines that you changed**.
+
+You change one line of a file that nobody has ever formatted:
+
+```diff
+   for line in order['lines']:
+-    sum+=line['price']*line['units']
++    if line['units']>0: sum+=round( line['price']*line['units'],2 )
+   return sum+taxes
+```
+
+`black orders.py` would now change 8 of its 10 lines. `mylines "black -q -"` changes yours:
+
+```diff
+   for line in order['lines']:
+-    sum+=line['price']*line['units']
++    if line["units"] > 0:
++        sum += round(line["price"] * line["units"], 2)
+   return sum+taxes
+```
+
+The old code stays as it was, the review shows only your work, and `git blame` still says who wrote each line.
+
+## Install
+
+With [Rust](https://rustup.rs) 1.83 or later, and git:
+
+```bash
+cargo install --git https://github.com/EyesTechno/mylines
+```
+
+## Use
+
+Give it the command of your formatter, in quotes, and which files:
+
+```bash
+mylines "black -q -" '*.py'
+mylines "ruff format --stdin-filename {} -" '*.py'
+mylines "npx prettier --stdin-filepath {}" src/
+mylines "clang-format --assume-filename={}" '*.c' '*.h'
+mylines "rustfmt --edition 2021" '*.rs'
+mylines "shfmt -i 2" '*.sh'
+```
+
+The command has to read the code and write the result, as all of these do. `{}` is the path of the file.
+
+By default your lines are the ones that are not in the last commit. In a branch or in CI, `--since` adds the ones in its commits:
+
+```bash
+mylines --since origin/main "black -q -" '*.py'           # all the lines of this branch
+mylines --check --since origin/main "black -q -" '*.py'   # change nothing, and fail if one needs format
+```
+
+In GitHub Actions, `actions/checkout` needs `fetch-depth: 0` for that.
+
+## Why not just keep the parts of the diff that touch my lines?
+
+Because half of a change can break the code: the formatter may open a bracket on your line and close it on another one, or move a whole block. `mylines` checks its result with the formatter itself. If the formatter turns the result and your original file into the same text, they are the same code. If not, it adds the fewest other lines that make it true. If that needs more than 20 lines, it leaves yours alone and says so.
+
+Your lines also have to fit where they are. In a file with two spaces of indentation, a line inside an old block keeps two spaces even if the formatter wants four. A new function gets the four.
+
+## How well it works
+
+Measured once with the final program, on the last 120 changed files of twelve projects that were not used to write it (1,440 files). Another twelve had shown what to fix before.
+
+| Formatter | Projects | Lines to format | Formatted | Other lines changed | With the whole file |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Ruff | sympy, web.py, paramiko | 463 | 463 | 53 | 38,250 |
+| Prettier | moment, ws, three.js | 1,507 | 1,495 | 164 | 174,979 |
+| clang-format | libuv, vim, openssl | 1,520 | 1,520 | 143 | 578,376 |
+| shfmt | acme.sh, rbenv, n | 91 | 91 | 13 | 24,113 |
+
+- The code stayed the same in all of them. That was checked with other parsers: the ones of Python, acorn and bash, and for C by comparing all the characters that are not white space. They pointed at three files, where the only difference was what shfmt always does, such as `` `a` `` to `$(a)`.
+- Keeping only the parts of the diff that touch your lines changed the code in 36 of them.
+- A second run never changed anything.
+- The table does not count 573 lines where the formatter would only move an old block to another indentation.
+
+## What it does not do yet
+
+- Formatters that only rewrite files, without reading the standard input.
+- `--staged`: with changes that are only partly staged, it formats the file as it is in the folder.
+- Moved code: when a block changes its place, `mylines` may take another part as the new one than `git diff` does. That is why 12 lines of three.js have no format in the table.
+- Reordering imports: a new import gets its format, but it may stay where you wrote it.
+
+If you can format the whole project in one commit, do that, and add the commit to [`.git-blame-ignore-revs`](https://git-scm.com/docs/git-blame#Documentation/git-blame.txt---ignore-revs-fileltfilegt). `mylines` is for when you cannot: old code with many open branches, or a project that is not yours.
+
+## Licence
+
+[MIT](LICENSE)
