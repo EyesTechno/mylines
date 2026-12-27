@@ -25,11 +25,26 @@ The old code stays as it was, the review shows only your work, and `git blame` s
 
 ## Install
 
-With [Rust](https://rustup.rs) 1.83 or later, and git:
+[Download the program](https://github.com/EyesTechno/mylines/releases/latest) for Linux, macOS or Windows and put it in a folder of your `PATH`. On Linux and macOS, this gets the right one:
+
+```bash
+case $(uname -sm) in
+  'Darwin arm64') target=aarch64-apple-darwin ;;
+  'Darwin x86_64') target=x86_64-apple-darwin ;;
+  'Linux aarch64') target=aarch64-unknown-linux-musl ;;
+  *) target=x86_64-unknown-linux-musl ;;
+esac
+curl -fsSL "https://github.com/EyesTechno/mylines/releases/latest/download/mylines-$target.tar.gz" | tar -xz
+sudo mkdir -p /usr/local/bin && sudo install "mylines-$target/mylines" /usr/local/bin/
+```
+
+Or build it with [Rust](https://rustup.rs) 1.83 or later:
 
 ```bash
 cargo install --git https://github.com/EyesTechno/mylines
 ```
+
+It needs git.
 
 ## Use
 
@@ -87,7 +102,7 @@ With [pre-commit](https://pre-commit.com), which installs `mylines` but not your
 ```yaml
 repos:
   - repo: https://github.com/EyesTechno/mylines
-    rev: main
+    rev: v0.1.0
     hooks:
       - id: mylines
         args: ["black -q -"]
