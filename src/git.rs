@@ -1,14 +1,22 @@
 //! What changed, according to git.
 
-use crate::disk::COPY_PREFIX;
+use crate::disk::{TemporaryFolder, COPY_PREFIX};
 use crate::lines;
 use crate::process::output_with_input;
 use std::collections::HashMap;
+use std::fs;
 use std::io;
 use std::process::{Command, Output, Stdio};
 
 /// The status that git gives to a file that was not in the last commit.
 pub const NEW: &str = "A";
+/// Git only sees a move if it looks at both places, and one of them may not be in the paths of the
+/// person, or not even in the current folder. So this looks at the whole repository.
+const FIND_MOVED: [&str; 7] =
+    ["-c", "diff.relative=false", "diff", "--name-status", "-z", "--find-renames", "--diff-filter=R"];
+/// What git knows about the next commit, in its folder.
+const INDEX: &str = "index";
+const INDEX_VARIABLE: &str = "GIT_INDEX_FILE";
 
 /// A file with changes.
 pub struct ChangedFile {
@@ -59,7 +67,40 @@ pub fn changed_files(since: Option<&str>, paths: &[String]) -> Result<Vec<Change
     };
     let mut files = tracked_files(&commit, paths)?;
     files.extend(new_files(paths)?);
+    if files.iter().any(|file| file.before.is_none()) {
+        let mut moved = moved_files_in_folder(&commit, &files)?;
+        for file in files.iter_mut().filter(|file| file.before.is_none()) {
+            file.before = moved.remove(&file.path);
+        }
+    }
     Ok(files)
+}
+
+/// Without `git mv` or `git add`, git shows a file that moved as a deleted one and another that it does
+/// not know. So it gets the new names in a copy of its index, and the real one does not change.
+fn moved_files_in_folder(commit: &str, files: &[ChangedFile]) -> Result<HashMap<String, String>, String> {
+    let find_missing = ["-c", "diff.relative=false", "diff", "--name-only", "--no-renames", "--diff-filter=D", commit];
+    if git(&find_missing, &[])?.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let new_names = files.iter().filter(|file| file.before.is_none()).map(|file| file.path.as_str());
+    let index = index_with(new_names.collect())?;
+    let mut command = Command::new("git");
+    command.args(FIND_MOVED).arg(commit).env(INDEX_VARIABLE, index.path.join(INDEX));
+    moved_files(commit, result(command.output())?)
+}
+
+fn index_with(new_names: Vec<&str>) -> Result<TemporaryFolder, String> {
+    let folder = TemporaryFolder::new()?;
+    let index = text(git(&["rev-parse", "--git-path", INDEX], &[])?)?;
+    let copy = folder.path.join(INDEX);
+    fs::copy(index.trim_end_matches('\n'), &copy).map_err(|error| format!("cannot copy the index of git: {error}"))?;
+    let add_names = ["--literal-pathspecs", "add", "--intent-to-add", "--pathspec-from-file=-", "--pathspec-file-nul"];
+    let mut command = Command::new("git");
+    command.args(add_names).env(INDEX_VARIABLE, &copy);
+    // If git cannot read one of the files, it only sees fewer moves.
+    let _ = output_with_input(&mut command, new_names.join("\0").as_bytes());
+    Ok(folder)
 }
 
 fn common_commit(reference: &str) -> Result<String, String> {
@@ -89,21 +130,16 @@ fn tracked_files(commit: &str, paths: &[String]) -> Result<Vec<ChangedFile>, Str
         let before = (status != NEW).then(|| format!("{commit}:./{old_path}"));
         files.push(ChangedFile { path: path.to_string(), before });
     }
-    if files.iter().any(|file| file.before.is_none()) {
-        let mut moved = moved_files(commit, &[])?;
-        for file in files.iter_mut().filter(|file| file.before.is_none()) {
-            file.before = moved.remove(&file.path);
-        }
-    }
     Ok(files)
 }
 
+pub fn moved_files_in_index(commit: &str) -> Result<HashMap<String, String>, String> {
+    moved_files(commit, git(&[&FIND_MOVED[..], &["--cached", commit]].concat(), &[])?)
+}
+
 /// The files of the current folder that were in another place, with the name for git of the text before.
-/// Git only sees a move if it looks at both places, and one of them may not be in the paths of the
-/// person, or not even in the current folder. So this looks at the whole repository.
-pub fn moved_files(commit: &str, options: &[&str]) -> Result<HashMap<String, String>, String> {
-    let find_moved = ["-c", "diff.relative=false", "diff", "--name-status", "-z", "--find-renames", "--diff-filter=R"];
-    let output = names(git(&[&find_moved, options, &[commit]].concat(), &[])?);
+fn moved_files(commit: &str, output: Vec<u8>) -> Result<HashMap<String, String>, String> {
+    let output = names(output);
     let folder = current_folder()?;
     // Three fields for each file: the status, the old path and the new one.
     let fields: Vec<_> = output.split_terminator('\0').collect();
