@@ -16,6 +16,11 @@ const UNRESOLVED: &str = "U";
 const CONVERSIONS: [&str; 3] = ["filter", "ident", "working-tree-encoding"];
 const NO_CONVERSION: [&str; 2] = ["unspecified", "unset"];
 
+/// pre-commit hides the changes that are not staged, and gives them back when the hooks end. If the
+/// staged text is another one by then, it cannot, and the person finds their work missing.
+const PRE_COMMIT_VARIABLE: &str = "PRE_COMMIT";
+const LEFTHOOK_CHANGES: &str = "info/lefthook-unstaged.patch";
+
 /// A file whose text in the next commit is not the one of the last commit.
 #[derive(PartialEq)]
 struct StagedFile {
@@ -48,6 +53,11 @@ struct Ready {
 }
 
 pub fn format(tools: &Tools, options: &Options) -> Result<Vec<FileResult>, String> {
+    if std::env::var_os(PRE_COMMIT_VARIABLE).is_some() {
+        return Err(
+            "pre-commit already looks only at what is staged. Remove --staged from its configuration".to_string()
+        );
+    }
     if let Some(reason) = reason_to_do_nothing(options.check) {
         eprintln!("mylines: nothing formatted, because {reason}");
         return Ok(Vec::new());
@@ -63,17 +73,30 @@ pub fn format(tools: &Tools, options: &Options) -> Result<Vec<FileResult>, Strin
     save(files, plans, &options.paths)
 }
 
-/// Two kinds of commit where the format would do harm.
+/// Three kinds of commit where the format would do harm.
 fn reason_to_do_nothing(check: bool) -> Option<&'static str> {
     if git(&["rev-parse", "--verify", "--quiet", "MERGE_HEAD"], &[]).is_ok() {
         return Some("this is a merge, and the lines of the other branch are not yours");
+    }
+    if check {
+        return None;
+    }
+    // While its hooks are running, lefthook keeps there the changes that are not staged. If the format
+    // moves some lines, it puts them back in another place.
+    if is_in_git_folder(LEFTHOOK_CHANGES) {
+        return Some("lefthook has hidden the changes that are not staged");
     }
     // For `git commit PATH`, git makes the commit from a temporary index. The real one would keep the
     // text without format, and the next commit would undo it.
     let index = std::env::var_os("GIT_INDEX_FILE").unwrap_or_default();
     let is_temporary =
         Path::new(&index).file_name().is_some_and(|name| name.to_string_lossy().starts_with("next-index-"));
-    (is_temporary && !check).then_some("'git commit' has paths. Use 'git add' for them and 'git commit' alone")
+    is_temporary.then_some("'git commit' has paths. Use 'git add' for them and 'git commit' alone")
+}
+
+fn is_in_git_folder(name: &str) -> bool {
+    let path = git(&["rev-parse", "--git-path", name], &[]).and_then(text);
+    path.is_ok_and(|path| Path::new(path.trim_end_matches('\n')).exists())
 }
 
 fn staged_files(paths: &[String]) -> Result<Vec<StagedFile>, String> {

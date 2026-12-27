@@ -1,0 +1,10 @@
+- id: mylines
+  name: mylines
+  description: Runs any code formatter, but only on the lines that you changed.
+  entry: mylines
+  language: rust
+  # The formatter goes here. Without this empty one, a file name would take its place.
+  args: [""]
+  types: [text]
+  # One run for all the files, because it already works on several at once.
+  require_serial: true

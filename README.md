@@ -64,13 +64,39 @@ mylines --check --since origin/main "black -q -" '*.py'   # change nothing, and 
 
 In GitHub Actions, `actions/checkout` needs `fetch-depth: 0` for that.
 
-In a commit hook, `--staged` looks only at the lines that are staged:
+## In a commit hook
+
+`--staged` looks only at the lines that are staged. The format goes to what is staged and to the file in the folder. Nothing else is staged, and what you have not staged stays as it was, also in the same file.
+
+With [husky](https://typicode.github.io/husky/), in `.husky/pre-commit`:
 
 ```bash
-mylines --staged "black -q -" '*.py'
+mylines --staged "npx prettier --stdin-filepath {}" '*.js' '*.ts'
 ```
 
-The format goes to what is staged and to the file in the folder. Nothing else is staged, and what you have not staged stays as it was, also in the same file. When that is not surely safe, it leaves the file alone and says why: for example, if you changed a staged line again, in a merge, or with Git LFS. It also does nothing for `git commit PATH`, because git would keep the old text staged.
+With [lefthook](https://lefthook.dev), in `lefthook.yml`:
+
+```yaml
+pre-commit:
+  jobs:
+    - run: mylines --staged "npx prettier --stdin-filepath {}" '*.js' '*.ts'
+```
+
+With [pre-commit](https://pre-commit.com), which installs `mylines` but not your formatter. It already hides what is not staged, so here without `--staged`:
+
+```yaml
+repos:
+  - repo: https://github.com/EyesTechno/mylines
+    rev: main
+    hooks:
+      - id: mylines
+        args: ["black -q -"]
+        files: \.py$
+```
+
+`pre-commit autoupdate --bleeding-edge` puts the last commit in `rev`. As with other formatters there, the first commit fails and you stage the result.
+
+When it is not surely safe, `--staged` leaves the file alone and says why: for example, if you changed a staged line again, or with Git LFS. It does nothing in a merge, for `git commit PATH`, and when lefthook has hidden a part of a file.
 
 ## Why not just keep the parts of the diff that touch my lines?
 

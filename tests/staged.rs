@@ -373,6 +373,30 @@ fn from_a_folder_inside_only_its_files() {
 }
 
 #[test]
+fn when_lefthook_has_hidden_changes_nothing_gets_format() {
+    let repository = Repository::with_old_code("lefthook");
+    repository.stage("code.rs", &with_line_3("let b=5;"));
+    repository.write(".git/info/lefthook-unstaged.patch", "");
+    repository.leaves_alone("code.rs", "nothing formatted, because lefthook has hidden the changes");
+}
+
+#[test]
+fn in_pre_commit_it_is_an_error_because_pre_commit_could_not_give_back_the_changes() {
+    let repository = Repository::with_old_code("pre_commit");
+    repository.stage("code.rs", &with_line_3("let b=5;"));
+    let before = repository.state("code.rs");
+    let output = Command::new(env!("CARGO_BIN_EXE_mylines"))
+        .args(STAGED)
+        .env("PRE_COMMIT", "1")
+        .current_dir(&repository.0)
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(2));
+    assert!(error_of(&output).contains("Remove --staged"), "{}", error_of(&output));
+    assert_eq!(repository.state("code.rs"), before);
+}
+
+#[test]
 fn a_hook_puts_the_format_in_the_commit() {
     let repository = Repository::with_old_code("hook").with_hook();
     repository.stage("code.rs", &with_line_3("let b=5;"));
