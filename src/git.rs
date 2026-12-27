@@ -135,6 +135,10 @@ fn first_commit(since: Option<&str>) -> Result<String, String> {
 }
 
 fn common_commit(reference: &str) -> Result<String, String> {
+    git(&["rev-parse", "--show-toplevel"], &[])?;
+    let as_commit = format!("{reference}^{{commit}}");
+    git(&["rev-parse", "--verify", "--quiet", &as_commit], &[])
+        .map_err(|_| format!("git has no branch or commit '{reference}' here. In CI, was it downloaded?"))?;
     let commit = git(&["merge-base", reference, "HEAD"], &[]).and_then(text);
     let explain = |_| format!("no common commit with '{reference}'. In CI, is the whole history there?");
     commit.map(|commit| commit.trim().to_string()).map_err(explain)
