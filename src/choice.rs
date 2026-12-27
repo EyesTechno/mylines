@@ -26,6 +26,25 @@ pub struct Outcome {
     pub left: Vec<Range<usize>>,
 }
 
+impl Outcome {
+    pub fn unchanged(text: &[u8]) -> Self {
+        Outcome { text: text.to_vec(), changed: Vec::new(), left: Vec::new() }
+    }
+
+    /// The result of both, if `next` started from the text of this one, and this one from `original`.
+    pub fn followed_by(self, next: Outcome, original: &[u8]) -> Self {
+        if self.text == original {
+            return next;
+        }
+        Outcome { changed: changed_lines(original, &next.text), text: next.text, left: self.left }
+    }
+}
+
+fn changed_lines(original: &[u8], text: &[u8]) -> Vec<Range<usize>> {
+    let changes = lines::compare(&lines::split(original), &lines::split(text));
+    changes.into_iter().map(|change| change.old).collect()
+}
+
 /// Formats only the lines of `current` that `touched_lines` says.
 pub fn format_touched(
     touched_lines: impl Fn(&[u8]) -> Result<Vec<bool>, String>,
@@ -34,7 +53,7 @@ pub fn format_touched(
     judge: &mut impl Judge,
 ) -> Result<Outcome, String> {
     if current == formatted {
-        return Ok(Outcome { text: current.to_vec(), changed: Vec::new(), left: Vec::new() });
+        return Ok(Outcome::unchanged(current));
     }
     let mut answers = Answers { judge, known: HashMap::from([(current.to_vec(), true)]) };
     let (mut text, left) = format_once(touched_lines(current)?, current, formatted, &mut answers);
@@ -48,8 +67,7 @@ pub fn format_touched(
         let (next, _) = format_once(touched_lines(&text)?, &text, formatted, &mut answers);
         previous = std::mem::replace(&mut text, next);
     }
-    let changes = lines::compare(&lines::split(current), &lines::split(&text));
-    Ok(Outcome { text, changed: changes.into_iter().map(|change| change.old).collect(), left })
+    Ok(Outcome { changed: changed_lines(current, &text), text, left })
 }
 
 /// The judge runs the formatter, which can take seconds, so it gets each text only once.

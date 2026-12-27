@@ -55,6 +55,21 @@ fn a_second_run_changes_nothing() {
     assert_eq!(output_of(&repository.run(&[RUSTFMT])), "");
 }
 
+/// As clang-format, which only sorts the lines with `#include` after it has removed the spaces inside.
+#[test]
+fn a_formatter_that_changes_its_own_result_leaves_nothing_for_a_second_run() {
+    // Git brings `sed` also on Windows.
+    const FORMATTER: &str = r#"git -c 'alias.tidy=!sed -e "s/^own = 1$/own = 1;/" -e "s/=1/ = 1/"' tidy"#;
+    let repository = Repository::new("changes_its_own_result");
+    repository.write("code.txt", "first=1\nlast=1\n");
+    repository.commit();
+    repository.write("code.txt", "first=1\nown=1\nlast=1\n");
+    let output = repository.run(&[FORMATTER]);
+    assert_eq!(output_of(&output), "code.txt:2\n", "{}", error_of(&output));
+    assert_eq!(repository.read("code.txt"), "first=1\nown = 1;\nlast=1\n");
+    assert_eq!(output_of(&repository.run(&[FORMATTER])), "");
+}
+
 #[test]
 fn check_changes_nothing_and_fails() {
     let repository = Repository::with_old_code("check");
