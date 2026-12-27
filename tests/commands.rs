@@ -98,6 +98,19 @@ fn a_file_that_moved_to_another_folder_keeps_its_old_lines() {
     }
 }
 
+#[test]
+fn a_file_that_moved_without_git_keeps_its_old_lines() {
+    let repository = Repository::new("moved_by_hand");
+    repository.write("lib/code.rs", OLD_CODE);
+    repository.commit();
+    fs::remove_file(repository.0.join("lib/code.rs")).unwrap();
+    repository.write("src/[code].rs", &OLD_CODE.replace("let b=2;", "let b=5;"));
+    repository.write("src/new.rs", "fn a( ) {}\n");
+    assert_eq!(output_of(&repository.run(&["--check", RUSTFMT, "src"])), "src/[code].rs:3\nsrc/new.rs:1\n");
+    assert_eq!(output_of(&repository.run_in("src", &["--check", RUSTFMT])), "[code].rs:3\nnew.rs:1\n");
+    assert_eq!(repository.git_output(&["status", "--porcelain"]), " D lib/code.rs\n?? src/\n");
+}
+
 /// Only Linux lets a file have such a name.
 #[cfg(target_os = "linux")]
 #[test]

@@ -63,6 +63,10 @@ impl Repository {
         assert!(status.success(), "git {arguments:?}");
     }
 
+    pub fn git_output(&self, arguments: &[&str]) -> String {
+        output_of(&Command::new("git").args(arguments).current_dir(&self.0).output().unwrap())
+    }
+
     pub fn run(&self, arguments: &[&str]) -> Output {
         self.run_in("", arguments)
     }

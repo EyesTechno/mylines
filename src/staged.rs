@@ -4,7 +4,7 @@
 use crate::choice::{Judge, Outcome};
 use crate::disk::{self, Replacement};
 use crate::formatter::{Formatter, SameFormat};
-use crate::git::{self, current_folder, git, git_with_input, last_commit, moved_files, text, TextBefore, NEW};
+use crate::git::{self, current_folder, git, git_with_input, last_commit, moved_files_in_index, text, TextBefore, NEW};
 use crate::options::Options;
 use crate::{format_text, in_parallel, merge, FileResult, Finished, Tools, STRANGE_NAME};
 use std::path::Path;
@@ -119,7 +119,7 @@ fn staged_files(paths: &[String]) -> Result<Vec<StagedFile>, String> {
         }
     }
     if files.iter().any(|file| file.status == NEW) {
-        let mut moved = moved_files(&commit, &["--cached"])?;
+        let mut moved = moved_files_in_index(&commit)?;
         for file in files.iter_mut().filter(|file| file.status == NEW) {
             if let Some(old_blob) = moved.remove(&file.path) {
                 file.status = MOVED.to_string();
