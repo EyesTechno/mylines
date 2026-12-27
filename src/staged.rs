@@ -4,13 +4,13 @@
 use crate::choice::{Judge, Outcome};
 use crate::disk::{self, Replacement};
 use crate::formatter::{Formatter, SameFormat};
-use crate::git::{git, git_with_input, last_commit, text};
+use crate::git::{current_folder, git, git_with_input, last_commit, moved_files, text, NEW};
 use crate::options::Options;
 use crate::{format_text, in_parallel, merge, FileResult, Finished, Tools};
 use std::path::Path;
 
 const FILE_MODES: [&str; 2] = ["100644", "100755"];
-const NEW: &str = "A";
+const MOVED: &str = "R";
 const UNRESOLVED: &str = "U";
 /// With one of these attributes, the text in the commit is not the one in the folder.
 const CONVERSIONS: [&str; 3] = ["filter", "ident", "working-tree-encoding"];
@@ -116,6 +116,15 @@ fn staged_files(paths: &[String]) -> Result<Vec<StagedFile>, String> {
         if status == UNRESOLVED || FILE_MODES.contains(&mode) {
             let [path, mode, status, old_blob, blob] = [path, mode, status, old_blob, blob].map(str::to_string);
             files.push(StagedFile { path, mode, status, old_blob, blob });
+        }
+    }
+    if files.iter().any(|file| file.status == NEW) {
+        let mut moved = moved_files(&commit, &["--cached"])?;
+        for file in files.iter_mut().filter(|file| file.status == NEW) {
+            if let Some(old_blob) = moved.remove(&file.path) {
+                file.status = MOVED.to_string();
+                file.old_blob = old_blob;
+            }
         }
     }
     Ok(files)
@@ -228,8 +237,7 @@ fn prepare(path: &str, plan: Plan) -> Result<Ready, String> {
 
 /// Only the texts change: a file that is executable is still executable.
 fn stage(files: &[StagedFile], ready: &[Result<Ready, String>]) -> Result<(), String> {
-    let folder = text(git(&["rev-parse", "--show-prefix"], &[])?)?;
-    let folder = folder.trim_end_matches('\n');
+    let folder = current_folder()?;
     let mut entries = String::new();
     for (file, ready) in files.iter().zip(ready) {
         if let Ok(Ready { blob, in_folder: Some(_), .. }) = ready {
