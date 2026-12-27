@@ -17,6 +17,8 @@ PATH is a file, a folder or a pattern of git. Without it, all the changed files 
       --since REF    also the lines that this branch changed since it left REF, such as origin/main
       --staged       only the staged lines, for a commit hook. The format is staged too, and nothing else is
       --check        change nothing, and exit with 1 if a line of yours needs format
+      --stdin-filepath PATH
+                     for an editor: read the code of this file, which may not be saved, and write the result
   -h, --help
   -V, --version
 ";
@@ -38,6 +40,7 @@ pub struct Options {
     pub is_in_place: bool,
     pub staged: bool,
     pub check: bool,
+    pub path_in_editor: Option<String>,
 }
 
 pub fn parse(arguments: impl Iterator<Item = String>) -> Result<Action, String> {
@@ -53,6 +56,9 @@ pub fn parse(arguments: impl Iterator<Item = String>) -> Result<Action, String> 
             "--staged" => options.staged = true,
             "--check" => options.check = true,
             "--since" => options.since = Some(arguments.next().ok_or("--since needs a branch or a commit")?),
+            "--stdin-filepath" => {
+                options.path_in_editor = Some(arguments.next().ok_or("--stdin-filepath needs the path of the file")?);
+            }
             option if option.starts_with(SINCE_WITH_VALUE) => {
                 options.since = Some(option[SINCE_WITH_VALUE.len()..].to_string());
             }
@@ -66,6 +72,9 @@ pub fn parse(arguments: impl Iterator<Item = String>) -> Result<Action, String> 
     let mut words = words.into_iter();
     options.formatter = words.next().ok_or("which formatter? For example: mylines \"black -q -\" \"*.py\"")?;
     options.paths = words.collect();
+    if options.path_in_editor.is_some() && (options.staged || options.check || !options.paths.is_empty()) {
+        return Err("--stdin-filepath is for one file, without --staged, --check or other paths".to_string());
+    }
     Ok(Action::Format(options))
 }
 

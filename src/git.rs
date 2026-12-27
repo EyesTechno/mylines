@@ -6,6 +6,7 @@ use crate::process::output_with_input;
 use std::collections::HashMap;
 use std::fs;
 use std::io;
+use std::path::Path;
 use std::process::{Command, Output, Stdio};
 
 /// The status that git gives to a file that was not in the last commit.
@@ -61,10 +62,7 @@ fn removes_crlf(path: &str) -> Result<bool, String> {
 /// The files of the current folder that changed since a commit. With `since`, also what the commits
 /// of this branch changed, but not what changed in the other branch meanwhile.
 pub fn changed_files(since: Option<&str>, paths: &[String]) -> Result<Vec<ChangedFile>, String> {
-    let commit = match since {
-        Some(reference) => common_commit(reference)?,
-        None => last_commit()?,
-    };
+    let commit = first_commit(since)?;
     let mut files = tracked_files(&commit, paths)?;
     files.extend(new_files(paths)?);
     if files.iter().any(|file| file.before.is_none()) {
@@ -101,6 +99,26 @@ fn index_with(new_names: Vec<&str>) -> Result<TemporaryFolder, String> {
     // If git cannot read one of the files, it only sees fewer moves.
     let _ = output_with_input(&mut command, new_names.join("\0").as_bytes());
     Ok(folder)
+}
+
+/// A file that may have changes that are not saved. `None` if git ignores it.
+pub fn file_in_editor(since: Option<&str>, path: &str) -> Result<Option<ChangedFile>, String> {
+    let name = format!("{}:./{path}", first_commit(since)?);
+    if git(&["cat-file", "-e", &name], &[]).is_ok() {
+        return Ok(Some(ChangedFile { path: path.to_string(), before: Some(name) }));
+    }
+    if !Path::new(path).exists() {
+        return Ok(Some(ChangedFile { path: path.to_string(), before: None }));
+    }
+    Ok(changed_files(since, &[format!(":(literal){path}")])?.pop())
+}
+
+/// The changes of the person start after this one.
+fn first_commit(since: Option<&str>) -> Result<String, String> {
+    match since {
+        Some(reference) => common_commit(reference),
+        None => last_commit(),
+    }
 }
 
 fn common_commit(reference: &str) -> Result<String, String> {

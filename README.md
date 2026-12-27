@@ -79,6 +79,27 @@ mylines --check --since origin/main "black -q -" "*.py"   # change nothing, and 
 
 In GitHub Actions, `actions/checkout` needs `fetch-depth: 0` for that.
 
+## In an editor
+
+With `--stdin-filepath`, `mylines` reads the code of a file, also if it is not saved, and writes all of it with your lines formatted. It does not touch the file:
+
+```bash
+mylines --stdin-filepath src/orders.py "black -q -" < src/orders.py
+```
+
+Any editor that can run a formatter in this way can use it. In Neovim, with [conform.nvim](https://github.com/stevearc/conform.nvim):
+
+```lua
+require("conform").setup({
+  formatters = {
+    mylines_black = { command = "mylines", args = { "--stdin-filepath", "$FILENAME", "black -q -" } },
+  },
+  formatters_by_ft = { python = { "mylines_black" } },
+})
+```
+
+If the code has an error, it writes nothing and exits with 2, and the editor keeps your text.
+
 ## In a commit hook
 
 `--staged` looks only at the lines that are staged. The format goes to what is staged and to the file in the folder. Nothing else is staged, and what you have not staged stays as it was, also in the same file.
