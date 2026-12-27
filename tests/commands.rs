@@ -4,6 +4,7 @@ mod repository;
 
 use repository::{error_of, output_of, Repository, OLD_CODE, RUSTFMT};
 use std::fs;
+use std::process::Command;
 
 #[test]
 fn only_the_changed_line_gets_format_and_it_fits_in_its_block() {
@@ -139,6 +140,17 @@ fn only_the_given_paths_are_read() {
     repository.write("notes.txt", "this is not Rust\n");
     repository.write("src/new.rs", "fn a( ) {}\n");
     assert_eq!(output_of(&repository.run(&[RUSTFMT, "*.rs"])), "src/new.rs:1\n");
+}
+
+#[test]
+fn pre_commit_can_give_the_commit_where_the_changes_start() {
+    let repository = Repository::with_old_code("from_ref");
+    repository.write("code.rs", &OLD_CODE.replace("let b=2;", "let b=5;"));
+    repository.commit();
+    let mut command = Command::new(env!("CARGO_BIN_EXE_mylines"));
+    command.args(["--check", RUSTFMT, "code.rs"]).current_dir(&repository.0);
+    let output = command.env("PRE_COMMIT_FROM_REF", "HEAD~1").output().unwrap();
+    assert_eq!((output.status.code(), output_of(&output).as_str()), (Some(1), "code.rs:3\n"));
 }
 
 /// Without this, a name with a mistake looks like a file where all is well.

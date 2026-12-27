@@ -52,6 +52,8 @@ pub struct FileResult {
 const VERSION: &str = concat!("mylines ", env!("CARGO_PKG_VERSION"), "\n");
 const NEEDS_FORMAT: u8 = 1;
 const FAILURE: u8 = 2;
+/// `pre-commit run --from-ref` gives the files of some commits, which have no changes since the last one.
+const PRE_COMMIT_START_VARIABLE: &str = "PRE_COMMIT_FROM_REF";
 /// A reason to leave a file alone.
 pub const STRANGE_NAME: &str = "its name is not UTF-8";
 
@@ -87,7 +89,8 @@ fn run() -> Result<u8, String> {
 }
 
 fn format_in_folder(tools: &Tools, options: &Options) -> Result<Vec<FileResult>, String> {
-    let files = git::changed_files(options.since.as_deref(), &options.paths)?;
+    let since = options.since.clone().or_else(|| std::env::var(PRE_COMMIT_START_VARIABLE).ok());
+    let files = git::changed_files(since.as_deref(), &options.paths)?;
     let finished = in_parallel(&files, |file| format_file(file, tools, options.check));
     let results = files.into_iter().zip(finished);
     Ok(results.map(|(file, finished)| FileResult { path: file.path, finished }).collect())
