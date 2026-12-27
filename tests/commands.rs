@@ -73,6 +73,19 @@ fn since_also_formats_what_the_branch_has_in_commits() {
 }
 
 #[test]
+fn since_tells_an_unknown_branch_from_one_without_a_common_commit() {
+    let repository = Repository::with_old_code("since_unknown");
+    let unknown = error_of(&repository.run(&["--since", "mian", RUSTFMT]));
+    assert!(unknown.contains("no branch or commit 'mian'"), "{unknown}");
+
+    repository.git(&["switch", "--quiet", "--orphan", "other"]);
+    repository.write("other.rs", OLD_CODE);
+    repository.commit();
+    let unrelated = error_of(&repository.run(&["--since", "main", RUSTFMT]));
+    assert!(unrelated.contains("no common commit with 'main'"), "{unrelated}");
+}
+
+#[test]
 fn a_file_with_another_name_keeps_its_old_lines() {
     let repository = Repository::with_old_code("renamed");
     repository.git(&["mv", "code.rs", "other name.rs"]);
