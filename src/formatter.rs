@@ -6,6 +6,7 @@ use crate::disk::{Copy, TemporaryFolder};
 use crate::lines;
 use crate::process::output_with_input;
 use crate::program;
+use std::collections::HashSet;
 use std::fs;
 use std::path::Path;
 use std::process::Command;
@@ -171,11 +172,18 @@ pub struct SameFormat<'a> {
     formatted: &'a [u8],
     /// What the formatter makes of its own result. It is only asked for when it is needed.
     formatted_twice: OnceLock<Vec<u8>>,
+    /// The texts that become the second result, and not the first one.
+    like_second: HashSet<Vec<u8>>,
 }
 
 impl<'a> SameFormat<'a> {
     pub fn new(formatter: &'a Formatter, path: &'a str, formatted: &'a [u8]) -> Self {
-        SameFormat { formatter, path, formatted, formatted_twice: OnceLock::new() }
+        SameFormat { formatter, path, formatted, formatted_twice: OnceLock::new(), like_second: HashSet::new() }
+    }
+
+    /// What the formatter makes now of a text that was the same code, if that is not the first result.
+    pub fn second_result_for(self, text: &[u8]) -> Option<Vec<u8>> {
+        self.formatted_twice.into_inner().filter(|_| self.like_second.contains(text))
     }
 
     fn formatted_twice(&self) -> &[u8] {
@@ -193,7 +201,15 @@ impl Judge for SameFormat<'_> {
             self.formatter.format(self.path, text)
         });
         // Broken code makes the formatter fail.
-        result.is_ok_and(|result| result == self.formatted || result == self.formatted_twice())
+        let Ok(result) = result else { return false };
+        if result == self.formatted {
+            return true;
+        }
+        let is_like_second = result == self.formatted_twice();
+        if is_like_second {
+            self.like_second.insert(text.to_vec());
+        }
+        is_like_second
     }
 }
 

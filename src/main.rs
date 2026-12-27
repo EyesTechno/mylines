@@ -52,6 +52,8 @@ pub struct FileResult {
 const VERSION: &str = concat!("mylines ", env!("CARGO_PKG_VERSION"), "\n");
 const NEEDS_FORMAT: u8 = 1;
 const FAILURE: u8 = 2;
+/// A formatter that still changes its result after these times may never stop.
+const MOST_RESULTS: usize = 3;
 /// `pre-commit run --from-ref` gives the files of some commits, which have no changes since the last one.
 const PRE_COMMIT_START_VARIABLE: &str = "PRE_COMMIT_FROM_REF";
 /// A reason to leave a file alone.
@@ -150,9 +152,20 @@ pub fn format_text(path: &str, before: &TextBefore, current: &[u8], tools: &Tool
         return Ok(None);
     }
     let formatter = &tools.formatter;
-    let formatted = formatter.format_code(path, current)?;
-    let mut judge = SameFormat::new(formatter, path, &formatted);
-    choice::format_touched(|text| before.touched_lines(text), current, &formatted, &mut judge).map(Some)
+    let mut formatted = formatter.format_code(path, current)?;
+    let mut outcome = Outcome::unchanged(current);
+    // Some formatters change their own result, and then a second run of the program would find more to do.
+    for _ in 0..MOST_RESULTS {
+        let mut judge = SameFormat::new(formatter, path, &formatted);
+        let next = choice::format_touched(|text| before.touched_lines(text), &outcome.text, &formatted, &mut judge)?;
+        let second_result = judge.second_result_for(&next.text);
+        outcome = outcome.followed_by(next, current);
+        match second_result {
+            Some(result) => formatted = result,
+            None => break,
+        }
+    }
+    Ok(Some(outcome))
 }
 
 /// One file that fails does not stop the others.
