@@ -15,6 +15,7 @@ mod lines;
 mod merge;
 mod options;
 mod process;
+mod program;
 mod staged;
 
 use choice::Outcome;
