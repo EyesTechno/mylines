@@ -21,7 +21,7 @@ pub fn repeat_edits(old: &[u8], new: &[u8], other: &[u8]) -> Option<Merged> {
     if edits.iter().any(|edit| other_changes.iter().any(|change| meet(&edit.old, &change.old))) {
         return None;
     }
-    let new = match (lines::uses_crlf(old), lines::uses_crlf(other)) {
+    let new = match (lines::uses_crlf(old), lines::uses_mostly_crlf(other)) {
         (false, true) => lines::to_crlf(new),
         (true, false) => lines::to_lf(new),
         _ => new.to_vec(),
@@ -97,6 +97,7 @@ mod tests {
     fn the_line_endings_of_the_other_text_stay() {
         assert_eq!(merged("a=1\nb\n", "a = 1\nb\n", "a=1\r\nb\r\nc\r\n").unwrap(), "a = 1\r\nb\r\nc\r\n");
         assert_eq!(merged("a=1\r\nb\r\n", "a = 1\r\nb\r\n", "a=1\nb\n").unwrap(), "a = 1\nb\n");
+        assert_eq!(merged("a=1\nb\nc\n", "a = 1\nb\nc\n", "a=1\nb\r\nc\n").unwrap(), "a = 1\nb\r\nc\n");
     }
 
     #[test]

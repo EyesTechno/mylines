@@ -4,7 +4,7 @@
 use crate::choice::{Judge, Outcome};
 use crate::disk::{self, Replacement};
 use crate::formatter::{Formatter, SameFormat};
-use crate::git::{current_folder, git, git_with_input, last_commit, moved_files, text, NEW};
+use crate::git::{current_folder, git, git_with_input, last_commit, moved_files, text, TextBefore, NEW};
 use crate::options::Options;
 use crate::{format_text, in_parallel, merge, FileResult, Finished, Tools};
 use std::path::Path;
@@ -151,7 +151,8 @@ fn plan(file: &StagedFile, tools: &Tools, check: bool) -> Result<Plan, String> {
     if file.status == UNRESOLVED {
         return Ok(left_alone("it has a conflict"));
     }
-    let before = if file.status == NEW { Vec::new() } else { content(&file.old_blob)? };
+    let text_before = if file.status == NEW { Vec::new() } else { content(&file.old_blob)? };
+    let before = TextBefore { text: text_before, has_any_line_ending: false };
     let staged = content(&file.blob)?;
     let Some(outcome) = format_text(&file.path, &before, &staged, tools)? else {
         return Ok(Plan { finished: Finished::Nothing, rewrite: None });
