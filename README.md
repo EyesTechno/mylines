@@ -144,20 +144,21 @@ Your lines also have to fit where they are. In a file with two spaces of indenta
 
 ## How well it works
 
-Measured once with the final program, on the last 120 changed files of twelve projects that were not used to write it. Of these 1,440 files, 88 shell scripts are not in the table, because shfmt or bash cannot read them. Other projects had shown what to fix before.
+Measured once, on the last 120 changed files of fifteen projects that were not used to write it. Of these 1,800 files, 50 are not in the table, most of them shell scripts, because the formatter cannot read them. Other projects had shown what to fix before.
 
 | Formatter | Projects | Lines to format | Formatted | Other lines changed | With the whole file |
 | --- | --- | ---: | ---: | ---: | ---: |
-| Ruff | numpy, ansible, gevent | 279 | 279 | 72 | 59,795 |
-| Prettier | underscore, async, hapi | 908 | 908 | 70 | 75,707 |
-| clang-format | git, htop, goaccess | 1,019 | 1,019 | 127 | 89,282 |
-| shfmt | pyenv, rvm, neofetch | 215 | 215 | 12 | 285,165 |
+| Ruff | eventlet, pexpect, cherrypy | 317 | 317 | 20 | 14,544 |
+| Prettier | backbone, video.js, knockout, theia, foundation-sites, kubespray | 1,891 | 1,891 | 62 | 88,136 |
+| clang-format | haproxy, tcpdump, libevent | 1,002 | 1,002 | 192 | 197,013 |
+| shfmt | dehydrated, Bash-Snippets, yet-another-bench-script | 388 | 388 | 22 | 61,010 |
 
-- The code stayed the same in all of them. That was checked with other parsers: the ones of Python, acorn and bash, and for C by comparing all the characters that are not white space. They pointed at seven files, where the only difference was what shfmt always does: `${a/b}` to `${a/b/}`.
-- Keeping only the parts of the diff that touch your lines changed the code in 72 of them.
-- A second run never changed anything.
-- The table does not count 593 lines where the formatter would only move an old block to another indentation.
-- `--staged` was tried on the same files, with random changes that were not staged. In 410 files your lines got their format in both places. It left 176 alone, most of them because the random changes were not valid code. No change that was not staged was lost.
+- The code stayed the same in all of them. That was checked with parsers: the ones of Python, TypeScript, YAML and bash, and acorn. For C and SCSS, by comparing the characters that are not white space, and in SCSS also without what Prettier writes in another way, such as quotes. The check pointed at four files. In one, shfmt had written `[[ -h` as `[[ -L`, which is the same test. In three, it had taken a `/*` in a text for a comment.
+- Keeping only the parts of the diff that touch your lines changed the code in 29 of them.
+- A second run changed one file again. Prettier alone does the same with that file.
+- The table does not count 983 lines where the formatter would only move an old block to another indentation.
+- `--staged` was tried on the same files, with random changes that were not staged. In 524 files your lines got their format in both places. It left 198 alone. No change that was not staged was lost.
+- A line of yours can stay without format, if it needs more than 20 others. Here that never happened, but it did with 2 of 4,714 lines in the projects that had shown what to fix.
 
 ## What it does not do yet
 
