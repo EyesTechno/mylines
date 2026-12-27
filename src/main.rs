@@ -3,20 +3,39 @@ use std::ops::Range;
 use std::process::ExitCode;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
-use std::{fs, thread};
+use std::thread;
 
 mod choice;
+mod disk;
 mod edits;
 mod formatter;
 mod git;
 mod indent;
 mod lines;
+mod merge;
 mod options;
+mod process;
+mod staged;
 
 use choice::Outcome;
+use disk::Replacement;
 use formatter::{Formatter, SameFormat};
 use git::ChangedFile;
 use options::{Action, Options, HELP};
+
+/// What happened with a file.
+pub enum Finished {
+    /// There was nothing to look at, such as in a link, a submodule or a picture.
+    Nothing,
+    Formatted(Outcome),
+    /// The reason why the file stays as it is, which is not a failure.
+    LeftAlone(String),
+}
+
+pub struct FileResult {
+    pub path: String,
+    pub finished: Result<Finished, String>,
+}
 
 const VERSION: &str = concat!("mylines ", env!("CARGO_PKG_VERSION"), "\n");
 const NEEDS_FORMAT: u8 = 1;
@@ -39,13 +58,22 @@ fn run() -> Result<u8, String> {
         Action::Format(options) => options,
     };
     let formatter = Formatter::new(&options.formatter)?;
+    let results = match options.staged {
+        true => staged::format(&formatter, &options)?,
+        false => format_in_folder(&formatter, &options)?,
+    };
+    report(&results, options.check)
+}
+
+fn format_in_folder(formatter: &Formatter, options: &Options) -> Result<Vec<FileResult>, String> {
     let files = git::changed_files(options.since.as_deref(), &options.paths)?;
-    let results = in_parallel(&files, |file| format_file(file, &formatter, options.check));
-    report(&files, results, &options)
+    let finished = in_parallel(&files, |file| format_file(file, formatter, options.check));
+    let results = files.into_iter().zip(finished);
+    Ok(results.map(|(file, finished)| FileResult { path: file.path, finished }).collect())
 }
 
 /// One result for each file, in the same order.
-fn in_parallel<T: Send>(files: &[ChangedFile], work: impl Fn(&ChangedFile) -> T + Sync) -> Vec<T> {
+pub fn in_parallel<F: Sync, T: Send>(files: &[F], work: impl Fn(&F) -> T + Sync) -> Vec<T> {
     let next = AtomicUsize::new(0);
     let results = Mutex::new(Vec::new());
     let threads = thread::available_parallelism().map_or(1, |count| count.get()).min(files.len());
@@ -64,46 +92,48 @@ fn in_parallel<T: Send>(files: &[ChangedFile], work: impl Fn(&ChangedFile) -> T 
     results.into_iter().map(|(_, result)| result).collect()
 }
 
-/// `None` if there is nothing to look at, such as a link, a submodule or a picture.
-fn format_file(file: &ChangedFile, formatter: &Formatter, check: bool) -> Result<Option<Outcome>, String> {
-    if !fs::symlink_metadata(&file.path).is_ok_and(|metadata| metadata.is_file()) {
-        return Ok(None);
-    }
-    let current = fs::read(&file.path).map_err(|error| error.to_string())?;
-    if current == file.base || current.contains(&0) {
-        return Ok(None);
-    }
-    let formatted = formatter.format(&file.path, &current)?;
-    let mut judge = SameFormat { formatter, path: &file.path, formatted: &formatted, formatted_twice: None };
-    let outcome = choice::format_touched(&file.base, &current, &formatted, &mut judge);
+fn format_file(file: &ChangedFile, formatter: &Formatter, check: bool) -> Result<Finished, String> {
+    let Some(current) = disk::read(&file.path)? else {
+        return Ok(Finished::Nothing);
+    };
+    let Some(outcome) = format_text(&file.path, &file.base, &current, formatter)? else {
+        return Ok(Finished::Nothing);
+    };
     if !check && outcome.text != current {
-        fs::write(&file.path, &outcome.text).map_err(|error| error.to_string())?;
+        Replacement::prepare(&file.path, current, &outcome.text)?.finish()?;
     }
-    Ok(Some(outcome))
+    Ok(Finished::Formatted(outcome))
+}
+
+/// `None` if the text is the same as before, or if it is not a text.
+pub fn format_text(path: &str, base: &[u8], current: &[u8], formatter: &Formatter) -> Result<Option<Outcome>, String> {
+    if current == base || current.contains(&0) {
+        return Ok(None);
+    }
+    let formatted = formatter.format(path, current)?;
+    let mut judge = SameFormat { formatter, path, formatted: &formatted, formatted_twice: None };
+    Ok(Some(choice::format_touched(base, current, &formatted, &mut judge)))
 }
 
 /// One file that fails does not stop the others.
-fn report(
-    files: &[ChangedFile],
-    results: Vec<Result<Option<Outcome>, String>>,
-    options: &Options,
-) -> Result<u8, String> {
+fn report(results: &[FileResult], check: bool) -> Result<u8, String> {
     let mut code = 0;
-    for (file, result) in files.iter().zip(results) {
-        match result {
+    for FileResult { path, finished } in results {
+        match finished {
             Err(message) => {
-                eprintln!("mylines: {}: {message}", file.path);
+                eprintln!("mylines: {path}: {message}");
                 code = FAILURE;
             }
-            Ok(None) => {}
-            Ok(Some(outcome)) => {
+            Ok(Finished::Nothing) => {}
+            Ok(Finished::LeftAlone(reason)) => eprintln!("mylines: {path} not formatted, because {reason}"),
+            Ok(Finished::Formatted(outcome)) => {
                 if !outcome.changed.is_empty() {
-                    print(&format!("{}:{}\n", file.path, line_numbers(&outcome.changed)))?;
-                    code = if options.check { code.max(NEEDS_FORMAT) } else { code };
+                    print(&format!("{path}:{}\n", line_numbers(&outcome.changed)))?;
+                    code = if check { code.max(NEEDS_FORMAT) } else { code };
                 }
                 if !outcome.left.is_empty() {
                     let left = line_numbers(&outcome.left);
-                    eprintln!("mylines: {}:{left} not formatted, because too many other lines would change", file.path);
+                    eprintln!("mylines: {path}:{left} not formatted, because too many other lines would change");
                 }
             }
         }

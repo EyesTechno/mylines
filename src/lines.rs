@@ -14,6 +14,27 @@ pub fn split(text: &[u8]) -> Vec<&[u8]> {
     text.split_inclusive(|&byte| byte == b'\n').collect()
 }
 
+pub fn uses_crlf(text: &[u8]) -> bool {
+    text.windows(2).any(|pair| pair == b"\r\n")
+}
+
+/// For a text where no line ends with `\r\n` yet.
+pub fn to_crlf(text: &[u8]) -> Vec<u8> {
+    let with_crlf = |line: &&[u8]| match line.strip_suffix(b"\n") {
+        Some(line) => [line, b"\r\n"].concat(),
+        None => line.to_vec(),
+    };
+    split(text).iter().flat_map(with_crlf).collect()
+}
+
+pub fn to_lf(text: &[u8]) -> Vec<u8> {
+    let with_lf = |line: &&[u8]| match line.strip_suffix(b"\r\n") {
+        Some(line) => [line, b"\n"].concat(),
+        None => line.to_vec(),
+    };
+    split(text).iter().flat_map(with_lf).collect()
+}
+
 /// The smallest set of changes, found with the algorithm of Myers in linear space.
 pub fn compare<T: PartialEq>(old: &[T], new: &[T]) -> Vec<Change> {
     let mut changes = Vec::new();
@@ -164,6 +185,12 @@ mod tests {
     #[test]
     fn the_line_ending_of_the_last_line_counts() {
         assert_eq!(changes("a\nb", "a\nb\n"), [Change { old: 1..2, new: 1..2 }]);
+    }
+
+    #[test]
+    fn line_endings_change_in_both_directions() {
+        assert_eq!(to_crlf(b"a\n\nb"), b"a\r\n\r\nb");
+        assert_eq!(to_lf(b"a\r\n\r\nb"), b"a\n\nb");
     }
 
     #[test]

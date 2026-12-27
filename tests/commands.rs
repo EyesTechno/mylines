@@ -1,91 +1,8 @@
 //! Runs the program in a git repository, as a person or a CI job would. The formatter is rustfmt.
 
-use std::fs;
-use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+mod repository;
 
-const RUSTFMT: &str = "rustfmt --edition 2021";
-
-/// Two functions that nobody has formatted, with two spaces of indentation.
-const OLD_CODE: &str = "\
-fn first() {
-  let a=1;
-  let b=2;
-}
-
-fn second() {
-  let c=3;
-}
-";
-
-/// A git repository of its own for each test, deleted at the end.
-struct Repository(PathBuf);
-
-impl Repository {
-    fn new(name: &str) -> Self {
-        let path = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
-        let _ = fs::remove_dir_all(&path);
-        fs::create_dir_all(&path).unwrap();
-        let repository = Repository(path);
-        repository.git(&["init", "--quiet", "--initial-branch=main"]);
-        repository.git(&["config", "core.autocrlf", "false"]);
-        repository
-    }
-
-    /// With the old code in a commit, in `code.rs`.
-    fn with_old_code(name: &str) -> Self {
-        let repository = Repository::new(name);
-        repository.write("code.rs", OLD_CODE);
-        repository.commit();
-        repository
-    }
-
-    fn write(&self, name: &str, text: &str) {
-        let path = self.0.join(name);
-        fs::create_dir_all(path.parent().unwrap()).unwrap();
-        fs::write(path, text).unwrap();
-    }
-
-    fn read(&self, name: &str) -> String {
-        fs::read_to_string(self.0.join(name)).unwrap()
-    }
-
-    fn commit(&self) {
-        self.git(&["add", "--all"]);
-        self.git(&["-c", "user.name=Ana", "-c", "user.email=ana@example.com", "commit", "--quiet", "--message=change"]);
-    }
-
-    fn git(&self, arguments: &[&str]) {
-        let status = Command::new("git").args(arguments).current_dir(&self.0).status().unwrap();
-        assert!(status.success(), "git {arguments:?}");
-    }
-
-    fn run(&self, arguments: &[&str]) -> Output {
-        Command::new(env!("CARGO_BIN_EXE_mylines")).args(arguments).current_dir(&self.0).output().unwrap()
-    }
-
-    /// The code after formatting the lines that changed from the old code.
-    fn formatted(&self, code: &str) -> String {
-        self.write("code.rs", code);
-        let output = self.run(&[RUSTFMT]);
-        assert!(output.status.success(), "{}", error_of(&output));
-        self.read("code.rs")
-    }
-}
-
-impl Drop for Repository {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
-}
-
-fn output_of(output: &Output) -> String {
-    String::from_utf8(output.stdout.clone()).unwrap()
-}
-
-fn error_of(output: &Output) -> String {
-    String::from_utf8(output.stderr.clone()).unwrap()
-}
+use repository::{error_of, output_of, Repository, OLD_CODE, RUSTFMT};
 
 #[test]
 fn only_the_changed_line_gets_format_and_it_fits_in_its_block() {
@@ -167,6 +84,13 @@ fn only_the_given_paths_are_read() {
     repository.write("notes.txt", "this is not Rust\n");
     repository.write("src/new.rs", "fn a( ) {}\n");
     assert_eq!(output_of(&repository.run(&[RUSTFMT, "*.rs"])), "src/new.rs:1\n");
+}
+
+#[test]
+fn the_copy_of_a_run_that_was_stopped_is_not_a_new_file() {
+    let repository = Repository::with_old_code("copies");
+    repository.write("src/.mylines-7-code.rs", "fn a( ) {}\n");
+    assert_eq!(output_of(&repository.run(&[RUSTFMT])), "");
 }
 
 #[test]
