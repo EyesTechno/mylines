@@ -2,6 +2,7 @@
 //! options, writes something else, and that must never take the place of the code.
 
 use std::collections::HashMap;
+use std::ops::RangeInclusive;
 
 /// Of all the words of the two texts, how many must be in both. A list of changes such as the one of
 /// `black --diff` has almost every line twice, and the code of the person only once.
@@ -30,10 +31,7 @@ pub fn has_words(text: &[u8]) -> bool {
 
 /// The part of the words that are in both texts, from 0 to 1, wherever they are.
 fn similarity(one: &[u8], other: &[u8]) -> f64 {
-    let mut counts: HashMap<Vec<u8>, usize> = HashMap::new();
-    for word in words(one) {
-        *counts.entry(word).or_default() += 1;
-    }
+    let mut counts = counts(words(one));
     let mut in_both = 0;
     for word in words(other) {
         if let Some(count) = counts.get_mut(&word).filter(|count| **count > 0) {
@@ -52,6 +50,43 @@ fn similarity(one: &[u8], other: &[u8]) -> f64 {
 fn words(text: &[u8]) -> impl Iterator<Item = Vec<u8>> + '_ {
     let is_mark = |byte: &u8| byte.is_ascii() && !byte.is_ascii_alphanumeric();
     text.split(is_mark).filter(|word| !word.is_empty()).map(<[u8]>::to_ascii_lowercase)
+}
+
+fn counts(words: impl Iterator<Item = Vec<u8>>) -> HashMap<Vec<u8>, usize> {
+    let mut counts = HashMap::new();
+    for word in words {
+        *counts.entry(word).or_default() += 1;
+    }
+    counts
+}
+
+/// How many times each name can be in a text with only some of the changes of a formatter: as many as in
+/// the code, as in all of its format, or between the two. A name that moved and is now in both places, or
+/// in none, is not the same code, and a formatter that removes repeated imports does not notice it.
+pub struct NameLimits(HashMap<Vec<u8>, RangeInclusive<usize>>);
+
+impl NameLimits {
+    pub fn between(code: &[u8], formatted: &[u8]) -> Self {
+        let (before, after) = (counts(names(code)), counts(names(formatted)));
+        let limits = before.keys().chain(after.keys()).map(|name| {
+            let [before, after] = [&before, &after].map(|counts| counts.get(name).copied().unwrap_or_default());
+            (name.clone(), before.min(after)..=before.max(after))
+        });
+        NameLimits(limits.collect())
+    }
+
+    pub fn allow(&self, text: &[u8]) -> bool {
+        let counts = counts(names(text));
+        let is_inside = |(name, limits): (&Vec<u8>, &RangeInclusive<usize>)| {
+            limits.contains(&counts.get(name).copied().unwrap_or_default())
+        };
+        self.0.iter().all(is_inside)
+    }
+}
+
+/// Not numbers, because a formatter can write `.5` as `0.5` in one line and `1.0` as `1` in another.
+fn names(text: &[u8]) -> impl Iterator<Item = Vec<u8>> + '_ {
+    words(text).filter(|word| !word[0].is_ascii_digit())
 }
 
 #[cfg(test)]
@@ -75,5 +110,17 @@ mod tests {
     fn a_message_is_something_else() {
         assert_eq!(compare(CODE, b"All checks passed!\n"), Answer::SomethingElse);
         assert_eq!(compare(CODE, b""), Answer::SomethingElse);
+    }
+
+    #[test]
+    fn a_name_that_moved_is_only_in_one_place() {
+        let limits = NameLimits::between(b"use b;\nuse a;\nx=.5+1.0", b"use a;\nuse b;\nx = 0.5 + 1");
+        assert!(limits.allow(b"use b;\nuse a;\nx = 0.5+1.0"));
+        assert!(!limits.allow(b"use b;\nuse a;\nuse b;\nx=.5+1.0"));
+        assert!(!limits.allow(b"use a;\nx=.5+1.0"));
+        // Some formatters add or remove a name, and each change can be there or not.
+        let limits = NameLimits::between(b"a\na\n", b"a\nb\n");
+        assert!(limits.allow(b"a\na\nb\n"));
+        assert!(!limits.allow(b"b\n"));
     }
 }

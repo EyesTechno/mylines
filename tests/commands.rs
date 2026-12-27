@@ -37,6 +37,17 @@ fn a_line_that_needs_other_lines_takes_them_too() {
     assert_eq!(repository.formatted(code), "fn a() {\n  call(10, 2);\n  let b=1;\n}\n");
 }
 
+/// rustfmt puts `B` below, and it removes one of the two if there are two. So it says that both texts are the
+/// same code, but Rust does not accept a name that is imported twice.
+#[test]
+fn an_import_that_moves_is_not_in_two_places() {
+    let repository = Repository::new("moved_import");
+    repository.write("code.rs", "use a::{\n    B,\n    c::{d, e},\n    f, *,\n};\n");
+    repository.commit();
+    let code = "use a::{\n    B,\n    c::{d, e},\n    *,\n};\n";
+    assert_eq!(repository.formatted(code), "use a::{\n    c::{d, e},\n    B, *,\n};\n");
+}
+
 #[test]
 fn a_line_that_would_change_many_others_stays_and_the_message_says_why() {
     // It adds spaces around `=`, and deletes a text where only some of them have spaces.

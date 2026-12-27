@@ -201,7 +201,7 @@ fn with_same_edits(
         let formatted = formatter
             .format(path, in_folder)
             .map_err(|_| "the formatter does not understand it with the changes that are not staged")?;
-        let mut judge = SameFormat::new(formatter, path, &formatted);
+        let mut judge = SameFormat::new(formatter, path, in_folder, &formatted);
         if !judge.is_same_code(&merged.text) {
             return Err("with the changes that are not staged, the format would change the code");
         }
