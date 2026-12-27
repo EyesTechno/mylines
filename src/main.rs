@@ -50,6 +50,8 @@ pub struct FileResult {
 const VERSION: &str = concat!("mylines ", env!("CARGO_PKG_VERSION"), "\n");
 const NEEDS_FORMAT: u8 = 1;
 const FAILURE: u8 = 2;
+/// A reason to leave a file alone.
+pub const STRANGE_NAME: &str = "its name is not UTF-8";
 
 fn main() -> ExitCode {
     match run() {
@@ -62,7 +64,9 @@ fn main() -> ExitCode {
 }
 
 fn run() -> Result<u8, String> {
-    let options = match options::parse(std::env::args().skip(1))? {
+    let arguments: Result<Vec<_>, _> = std::env::args_os().skip(1).map(|argument| argument.into_string()).collect();
+    let arguments = arguments.map_err(|argument| format!("'{}' is not UTF-8", argument.to_string_lossy()))?;
+    let options = match options::parse(arguments.into_iter())? {
         Action::Help => return print(HELP).map(|()| 0),
         Action::Version => return print(VERSION).map(|()| 0),
         Action::Format(options) => options,
@@ -104,6 +108,9 @@ pub fn in_parallel<F: Sync, T: Send>(files: &[F], work: impl Fn(&F) -> T + Sync)
 }
 
 fn format_file(file: &ChangedFile, tools: &Tools, check: bool) -> Result<Finished, String> {
+    if git::is_strange_name(&file.path) {
+        return Ok(Finished::LeftAlone(STRANGE_NAME.to_string()));
+    }
     let Some(current) = disk::read(&file.path)? else {
         return Ok(Finished::Nothing);
     };

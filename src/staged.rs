@@ -4,9 +4,9 @@
 use crate::choice::{Judge, Outcome};
 use crate::disk::{self, Replacement};
 use crate::formatter::{Formatter, SameFormat};
-use crate::git::{current_folder, git, git_with_input, last_commit, moved_files, text, TextBefore, NEW};
+use crate::git::{self, current_folder, git, git_with_input, last_commit, moved_files, text, TextBefore, NEW};
 use crate::options::Options;
-use crate::{format_text, in_parallel, merge, FileResult, Finished, Tools};
+use crate::{format_text, in_parallel, merge, FileResult, Finished, Tools, STRANGE_NAME};
 use std::path::Path;
 
 const FILE_MODES: [&str; 2] = ["100644", "100755"];
@@ -102,7 +102,7 @@ fn is_in_git_folder(name: &str) -> bool {
 fn staged_files(paths: &[String]) -> Result<Vec<StagedFile>, String> {
     let commit = last_commit()?;
     let options = ["diff", "--cached", "--raw", "-z", "--no-abbrev", "--find-renames", "--relative", "--diff-filter=d"];
-    let output = text(git(&[&options[..], &[&commit]].concat(), paths)?)?;
+    let output = git::names(git(&[&options[..], &[&commit]].concat(), paths)?);
     let mut fields = output.split_terminator('\0');
     let mut files = Vec::new();
     while let (Some(details), Some(old_path)) = (fields.next(), fields.next()) {
@@ -150,6 +150,9 @@ fn conversions(files: &[StagedFile]) -> Result<Vec<Option<String>>, String> {
 fn plan(file: &StagedFile, tools: &Tools, check: bool) -> Result<Plan, String> {
     if file.status == UNRESOLVED {
         return Ok(left_alone("it has a conflict"));
+    }
+    if git::is_strange_name(&file.path) {
+        return Ok(left_alone(STRANGE_NAME));
     }
     let text_before = if file.status == NEW { Vec::new() } else { content(&file.old_blob)? };
     let before = TextBefore { text: text_before, has_any_line_ending: false };
