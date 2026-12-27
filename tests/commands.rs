@@ -139,6 +139,28 @@ fn line_endings_that_git_does_not_see_as_a_change_are_not_one() {
     assert_eq!(repository.formatted(&code), OLD_CODE.replace("let b=2;", "let b = 5;"));
 }
 
+/// Some editors save one line with another ending.
+#[test]
+fn a_line_with_another_ending_changes_no_other_line() {
+    let repository = Repository::new("two_line_endings");
+    let old_code = OLD_CODE.replace("let c=3;\n", "let c=3;\r\n");
+    repository.write("code.rs", &old_code);
+    repository.commit();
+    let code = old_code.replace("let b=2;", "let b=5;");
+    assert_eq!(repository.formatted(&code), old_code.replace("let b=2;", "let b = 5;"));
+}
+
+#[test]
+fn where_git_changes_the_line_endings_they_are_never_a_change() {
+    for (name, value) in [("mixed_autocrlf", "true"), ("mixed_input", "input")] {
+        let repository = Repository::with_old_code(name);
+        repository.git(&["config", "core.autocrlf", value]);
+        let old_code = OLD_CODE.replace('\n', "\r\n").replace("let c=3;\r\n", "let c=3;\n");
+        let code = old_code.replace("let b=2;", "let b=5;");
+        assert_eq!(repository.formatted(&code), old_code.replace("let b=2;", "let b = 5;"), "{value}");
+    }
+}
+
 /// `x( );` went up, so one of the two `y( );` is new, and only git says which one.
 #[test]
 fn the_lines_that_get_format_are_the_ones_that_git_diff_shows() {

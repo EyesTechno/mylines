@@ -17,20 +17,37 @@ pub struct ChangedFile {
     before: Option<String>,
 }
 
+/// The text that a file had before the changes of the person.
+#[derive(Default)]
+pub struct TextBefore {
+    pub text: Vec<u8>,
+    /// The file may have `\r\n` or `\n` in any line, and for git that is not a change. Then the text
+    /// has `\n`.
+    pub has_any_line_ending: bool,
+}
+
 impl ChangedFile {
-    /// The text before, with the line endings that git gives to a file in the folder. With
-    /// `core.autocrlf` they are `\r\n`, but `current` can have `\n`, and for git that is not a change.
-    pub fn text_before(&self, current: &[u8]) -> Result<Vec<u8>, String> {
+    pub fn text_before(&self, current: &[u8]) -> Result<TextBefore, String> {
         let Some(name) = &self.before else {
-            return Ok(Vec::new());
+            return Ok(TextBefore::default());
         };
         let text = git(&["cat-file", "--filters", name], &[])?;
-        if !lines::uses_crlf(&text) || lines::uses_crlf(current) {
-            return Ok(text);
+        let is_given_crlf = lines::uses_crlf(&text);
+        if !is_given_crlf && !lines::uses_crlf(current) {
+            return Ok(TextBefore { text, has_any_line_ending: false });
         }
-        let in_commit = git(&["cat-file", "blob", name], &[])?;
-        Ok(if lines::uses_crlf(&in_commit) { text } else { lines::to_lf(&text) })
+        let has_crlf_in_commit = lines::uses_crlf(&git(&["cat-file", "blob", name], &[])?);
+        let has_any_line_ending = !has_crlf_in_commit && (is_given_crlf || removes_crlf(&self.path)?);
+        let text = if has_any_line_ending { lines::to_lf(&text) } else { text };
+        Ok(TextBefore { text, has_any_line_ending })
     }
+}
+
+/// If git changes `\r\n` to `\n` in this file, because of `core.autocrlf` or of `.gitattributes`.
+fn removes_crlf(path: &str) -> Result<bool, String> {
+    let as_this_file = format!("--path={path}");
+    let converted = git_with_input(&["hash-object", "--stdin", &as_this_file], b"a\r\n")?;
+    Ok(converted == git_with_input(&["hash-object", "--stdin"], b"a\n")?)
 }
 
 /// The files of the current folder that changed since a commit. With `since`, also what the commits

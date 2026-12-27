@@ -23,7 +23,7 @@ mod touched;
 use choice::Outcome;
 use disk::Replacement;
 use formatter::{Formatter, SameFormat};
-use git::ChangedFile;
+use git::{ChangedFile, TextBefore};
 use options::{Action, Options, HELP};
 use touched::{Before, Differ};
 
@@ -117,14 +117,14 @@ fn format_file(file: &ChangedFile, tools: &Tools, check: bool) -> Result<Finishe
 }
 
 /// `None` if the text is the same as before, or if it is not a text.
-pub fn format_text(path: &str, before: &[u8], current: &[u8], tools: &Tools) -> Result<Option<Outcome>, String> {
-    if current == before || current.contains(&0) {
+pub fn format_text(path: &str, before: &TextBefore, current: &[u8], tools: &Tools) -> Result<Option<Outcome>, String> {
+    let before = Before::new(before, &tools.differ);
+    if before.is_same(current) || current.contains(&0) {
         return Ok(None);
     }
     let formatter = &tools.formatter;
     let formatted = formatter.format_code(path, current)?;
     let mut judge = SameFormat { formatter, path, formatted: &formatted, formatted_twice: None };
-    let before = Before::new(before, &tools.differ);
     choice::format_touched(|text| before.touched_lines(text), current, &formatted, &mut judge).map(Some)
 }
 

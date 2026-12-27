@@ -18,6 +18,12 @@ pub fn uses_crlf(text: &[u8]) -> bool {
     text.windows(2).any(|pair| pair == b"\r\n")
 }
 
+/// If at least half of the lines end with `\r\n`.
+pub fn uses_mostly_crlf(text: &[u8]) -> bool {
+    let crlf_count = split(text).iter().filter(|line| line.ends_with(b"\r\n")).count();
+    crlf_count > 0 && 2 * crlf_count >= text.iter().filter(|&&byte| byte == b'\n').count()
+}
+
 /// For a text where no line ends with `\r\n` yet.
 pub fn to_crlf(text: &[u8]) -> Vec<u8> {
     let with_crlf = |line: &&[u8]| match line.strip_suffix(b"\n") {
