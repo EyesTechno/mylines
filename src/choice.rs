@@ -8,7 +8,7 @@ use std::collections::HashMap;
 use std::ops::Range;
 
 /// If a line of the person needs more lines of other people than this, it stays without format.
-const MOST_EXTRA_LINES: usize = 20;
+pub const MOST_EXTRA_LINES: usize = 20;
 /// Each round only adds format, so it ends alone. Large changes have needed five.
 const MOST_ROUNDS: usize = 10;
 
@@ -175,7 +175,9 @@ impl<J: Judge> Chooser<'_, '_, J> {
         let mut valid = run.clone();
         while !self.is_valid(&self.only(&[valid.clone()])) {
             let is_everything = valid == (0..self.changes.len());
-            if is_everything || self.extra_lines(&valid) > MOST_EXTRA_LINES {
+            // The lines that it needs can be all on one side, so both together may be more than the limit.
+            let least_extra = self.extra_lines(valid.start..run.end).min(self.extra_lines(run.start..valid.end));
+            if is_everything || least_extra > MOST_EXTRA_LINES {
                 return None;
             }
             extra = (extra * 2).max(1);
@@ -183,7 +185,7 @@ impl<J: Judge> Chooser<'_, '_, J> {
         }
         let start = self.nearest(valid.start, run.start, |start| start..valid.end);
         let end = self.nearest(valid.end, run.end, |end| start..end);
-        Some(start..end).filter(|smallest| self.extra_lines(smallest) <= MOST_EXTRA_LINES)
+        Some(start..end).filter(|smallest| self.extra_lines(smallest.clone()) <= MOST_EXTRA_LINES)
     }
 
     /// The limit of a range that is nearest to `goal` and still valid, between `valid` and `goal`.
@@ -202,8 +204,8 @@ impl<J: Judge> Chooser<'_, '_, J> {
         valid
     }
 
-    fn extra_lines(&self, range: &Range<usize>) -> usize {
-        let lines = self.changes[range.clone()].iter().flat_map(|change| change.old.clone());
+    fn extra_lines(&self, range: Range<usize>) -> usize {
+        let lines = self.changes[range].iter().flat_map(|change| change.old.clone());
         lines.filter(|&line| !self.is_touched[line]).count()
     }
 
@@ -267,36 +269,45 @@ fn runs(values: &[bool]) -> Vec<Range<usize>> {
 mod tests {
     use super::*;
 
-    /// Code where a part of the format is never valid, as if one bracket were around all of it.
-    struct AllOrNothing;
+    const LINE_COUNT: usize = 200;
+    const OWN: usize = 100;
+
+    /// Code where a part of the format of these lines is never valid, as if one bracket were around them.
+    struct AllOrNothing(Range<usize>);
 
     impl Judge for AllOrNothing {
-        fn is_same_code(&mut self, _: &[u8]) -> bool {
-            false
+        fn is_same_code(&mut self, text: &[u8]) -> bool {
+            let lines = lines::split(text);
+            let formatted_count = lines[self.0.clone()].iter().filter(|line| line.contains(&b' ')).count();
+            formatted_count == 0 || formatted_count == self.0.len()
         }
     }
 
-    /// Formats a file of this many lines, where only the first one is from the person.
-    fn with_one_touched_line(line_count: usize) -> Outcome {
-        let lines = |form: fn(usize) -> String| (0..line_count).map(form).collect::<String>();
+    /// Formats a file where only the line `OWN` is from the person, and the lines of `block` go together.
+    fn with_block(block: Range<usize>) -> Outcome {
+        let lines = |form: fn(usize) -> String| (0..LINE_COUNT).map(form).collect::<String>();
         let current = lines(|number| format!("a={number}\n"));
         let formatted = lines(|number| format!("a = {number}\n"));
-        let only_the_first = |_: &[u8]| Ok((0..line_count).map(|line| line == 0).collect());
-        format_touched(only_the_first, current.as_bytes(), formatted.as_bytes(), &mut AllOrNothing).unwrap()
+        let is_own = |_: &[u8]| Ok((0..LINE_COUNT).map(|line| line == OWN).collect());
+        format_touched(is_own, current.as_bytes(), formatted.as_bytes(), &mut AllOrNothing(block)).unwrap()
     }
 
     #[test]
-    fn a_line_takes_the_other_lines_that_it_needs() {
-        let outcome = with_one_touched_line(MOST_EXTRA_LINES + 1);
-        assert_eq!(outcome.changed.iter().map(Range::len).sum::<usize>(), MOST_EXTRA_LINES + 1);
-        assert!(outcome.left.is_empty());
+    fn a_line_takes_the_other_lines_that_it_needs_on_any_side() {
+        for lines_above in [0, MOST_EXTRA_LINES / 2, MOST_EXTRA_LINES] {
+            let start = OWN - lines_above;
+            let block = start..start + MOST_EXTRA_LINES + 1;
+            let outcome = with_block(block.clone());
+            assert_eq!(outcome.changed, [block]);
+            assert!(outcome.left.is_empty());
+        }
     }
 
     #[test]
     fn a_line_that_needs_too_many_others_stays_without_format() {
-        let outcome = with_one_touched_line(MOST_EXTRA_LINES + 2);
+        let outcome = with_block(OWN..OWN + MOST_EXTRA_LINES + 2);
         assert!(outcome.changed.is_empty());
-        assert!(outcome.left.contains(&(0..1)));
+        assert_eq!(outcome.left.first().map(|left| left.start), Some(OWN));
     }
 
     /// Code where `close` needs the same format as `open`. It keeps all the texts that it gets.

@@ -22,7 +22,7 @@ mod program;
 mod staged;
 mod touched;
 
-use choice::Outcome;
+use choice::{Outcome, MOST_EXTRA_LINES};
 use disk::Replacement;
 use formatter::{Formatter, SameFormat};
 use git::{ChangedFile, TextBefore};
@@ -194,7 +194,10 @@ fn report(results: &[FileResult], check: bool) -> Result<u8, String> {
 pub fn say_what_is_left(path: &str, outcome: &Outcome) {
     if !outcome.left.is_empty() {
         let left = line_numbers(&outcome.left);
-        eprintln!("mylines: {path}:{left} not formatted, because too many other lines would change");
+        eprintln!(
+            "mylines: {path}:{left} not formatted, because more than {MOST_EXTRA_LINES} lines that are not yours \
+             would change with it. To accept that, run the formatter on the whole file"
+        );
     }
 }
 
