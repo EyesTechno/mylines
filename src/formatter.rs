@@ -1,6 +1,6 @@
 //! The command of the formatter.
 
-use crate::answer::{self, Answer::*};
+use crate::answer::{self, Answer::*, NameLimits};
 use crate::choice::Judge;
 use crate::disk::{Copy, TemporaryFolder};
 use crate::lines;
@@ -165,11 +165,13 @@ fn words(command: &str) -> Result<Vec<String>, String> {
     Ok(words)
 }
 
-/// Two texts are the same code if the formatter turns them into the same text.
+/// Two texts are the same code if the formatter turns them into the same text, and no name is there more
+/// or fewer times.
 pub struct SameFormat<'a> {
     formatter: &'a Formatter,
     path: &'a str,
     formatted: &'a [u8],
+    names: NameLimits,
     /// What the formatter makes of its own result. It is only asked for when it is needed.
     formatted_twice: OnceLock<Vec<u8>>,
     /// The texts that become the second result, and not the first one.
@@ -177,8 +179,9 @@ pub struct SameFormat<'a> {
 }
 
 impl<'a> SameFormat<'a> {
-    pub fn new(formatter: &'a Formatter, path: &'a str, formatted: &'a [u8]) -> Self {
-        SameFormat { formatter, path, formatted, formatted_twice: OnceLock::new(), like_second: HashSet::new() }
+    pub fn new(formatter: &'a Formatter, path: &'a str, code: &[u8], formatted: &'a [u8]) -> Self {
+        let names = NameLimits::between(code, formatted);
+        SameFormat { formatter, path, formatted, names, formatted_twice: OnceLock::new(), like_second: HashSet::new() }
     }
 
     /// What the formatter makes now of a text that was the same code, if that is not the first result.
@@ -194,6 +197,9 @@ impl<'a> SameFormat<'a> {
 
 impl Judge for SameFormat<'_> {
     fn is_same_code(&mut self, text: &[u8]) -> bool {
+        if !self.names.allow(text) {
+            return false;
+        }
         let result = thread::scope(|scope| {
             if text.len() >= LARGE_TEXT {
                 scope.spawn(|| self.formatted_twice());

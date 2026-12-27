@@ -156,7 +156,7 @@ pub fn format_text(path: &str, before: &TextBefore, current: &[u8], tools: &Tool
     let mut outcome = Outcome::unchanged(current);
     // Some formatters change their own result, and then a second run of the program would find more to do.
     for _ in 0..MOST_RESULTS {
-        let mut judge = SameFormat::new(formatter, path, &formatted);
+        let mut judge = SameFormat::new(formatter, path, &outcome.text, &formatted);
         let next = choice::format_touched(|text| before.touched_lines(text), &outcome.text, &formatted, &mut judge)?;
         let second_result = judge.second_result_for(&next.text);
         outcome = outcome.followed_by(next, current);

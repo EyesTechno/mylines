@@ -138,7 +138,7 @@ When it is not surely safe, `--staged` leaves the file alone and says why: for e
 
 ## Why not just keep the parts of the diff that touch my lines?
 
-Because half of a change can break the code: the formatter may open a bracket on your line and close it on another one, or move a whole block. `mylines` checks its result with the formatter itself. If the formatter turns the result and your original file into the same text, they are the same code. If not, it adds the fewest other lines that make it true. If that needs more than 20 lines, it leaves yours alone and says so.
+Because half of a change can break the code: the formatter may open a bracket on your line and close it on another one, or move a whole block. `mylines` checks its result with the formatter itself. If the formatter turns the result and your original file into the same text, and no name is there more or fewer times than it should, they are the same code. If not, it adds the fewest other lines that make it true. If that needs more than 20 lines, it leaves yours alone and says so.
 
 Your lines also have to fit where they are. In a file with two spaces of indentation, a line inside an old block keeps two spaces even if the formatter wants four. A new function gets the four.
 
