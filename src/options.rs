@@ -6,12 +6,14 @@ Run any code formatter, but only on the lines that you changed.
   mylines \"black -q -\" '*.py'
   mylines \"npx prettier --stdin-filepath {}\" src/
   mylines --check --since origin/main \"gofmt\" '*.go'
+  mylines --in-place \"npx eslint --fix\" '*.js'
 
 Usage: mylines [OPTIONS] FORMATTER [PATH...]
 
 FORMATTER is a command that reads the code and writes it with format. {} is the path of the file.
 PATH is a file, a folder or a pattern of git. Without it, all the changed files of this folder.
 
+      --in-place     the formatter rewrites a file. It gets a copy, with {} or at the end of the command
       --since REF    also the lines that this branch changed since it left REF, such as origin/main
       --staged       only the staged lines, for a commit hook. The format is staged too, and nothing else is
       --check        change nothing, and exit with 1 if a line of yours needs format
@@ -31,6 +33,7 @@ pub struct Options {
     pub formatter: String,
     pub paths: Vec<String>,
     pub since: Option<String>,
+    pub is_in_place: bool,
     pub staged: bool,
     pub check: bool,
 }
@@ -43,6 +46,7 @@ pub fn parse(arguments: impl Iterator<Item = String>) -> Result<Action, String> 
         match argument.as_str() {
             "-h" | "--help" => return Ok(Action::Help),
             "-V" | "--version" => return Ok(Action::Version),
+            "--in-place" => options.is_in_place = true,
             "--staged" => options.staged = true,
             "--check" => options.check = true,
             "--since" => options.since = Some(arguments.next().ok_or("--since needs a branch or a commit")?),

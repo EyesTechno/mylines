@@ -93,6 +93,17 @@ fn a_change_that_is_not_staged_in_the_next_line_stays() {
 }
 
 #[test]
+fn a_formatter_that_rewrites_files_works_with_staged_lines() {
+    let repository = Repository::with_old_code("staged_in_place");
+    repository.stage("code.rs", &with_line_3("let b=5;"));
+    repository.write("code.rs", &(with_line_3("let b=5;") + "fn  third( ) {}\n"));
+    repository.run(&["--staged", "--in-place", RUSTFMT]);
+    assert_eq!(repository.staged("code.rs"), with_line_3("let b = 5;"));
+    assert_eq!(repository.read("code.rs"), with_line_3("let b = 5;") + "fn  third( ) {}\n");
+    assert_eq!(repository.git_output(&["status", "--porcelain"]), "MM code.rs\n");
+}
+
+#[test]
 fn files_and_changes_that_are_not_staged_are_not_seen() {
     let repository = Repository::with_old_code("not_staged");
     repository.write("new.rs", "fn a( ) {}\n");
