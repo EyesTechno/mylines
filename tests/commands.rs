@@ -3,6 +3,7 @@
 mod repository;
 
 use repository::{error_of, output_of, Repository, OLD_CODE, RUSTFMT};
+use std::fs;
 
 #[test]
 fn only_the_changed_line_gets_format_and_it_fits_in_its_block() {
@@ -136,4 +137,47 @@ fn an_unknown_formatter_and_a_missing_one_are_errors() {
     repository.write("code.rs", "fn a() {}\n");
     assert!(error_of(&repository.run(&["no-such-formatter"])).contains("cannot run 'no-such-formatter'"));
     assert!(error_of(&repository.run(&[])).contains("which formatter?"));
+}
+
+/// rustfmt also rewrites files, when it gets their names.
+const IN_PLACE: [&str; 2] = ["--in-place", RUSTFMT];
+
+fn names_in(repository: &Repository) -> Vec<String> {
+    let entries = fs::read_dir(&repository.0).unwrap().map(|entry| entry.unwrap().file_name());
+    let mut names: Vec<_> = entries.map(|name| name.into_string().unwrap()).collect();
+    names.sort();
+    names
+}
+
+#[test]
+fn a_formatter_that_rewrites_files_gets_a_copy() {
+    let repository = Repository::with_old_code("in_place");
+    repository.write("rustfmt.toml", "tab_spaces = 8\n");
+    repository.commit();
+    let code = format!("{}\nfn third() {{\n  let d=4;\n}}\n", OLD_CODE.replace("let b=2;", "let b=5;"));
+    repository.write("code.rs", &code);
+    assert_eq!(output_of(&repository.run(&IN_PLACE)), "code.rs:3,11\n");
+    let expected = code.replace("let b=5;", "let b = 5;").replace("  let d=4;", "        let d = 4;");
+    assert_eq!(repository.read("code.rs"), expected);
+    assert_eq!(names_in(&repository), [".git", "code.rs", "rustfmt.toml"]);
+}
+
+#[test]
+fn the_path_of_the_copy_can_be_inside_the_command() {
+    let repository = Repository::with_old_code("in_place_mark");
+    repository.write("a folder/new.rs", "fn a( ) {}\n");
+    let output = repository.run(&["--in-place", "rustfmt {} --edition 2021"]);
+    assert_eq!(output_of(&output), "a folder/new.rs:1\n", "{}", error_of(&output));
+}
+
+#[test]
+fn an_error_in_a_copy_names_the_file_and_leaves_nothing() {
+    let repository = Repository::with_old_code("in_place_error");
+    repository.write("code.rs", "fn first( {\n");
+    let output = repository.run(&IN_PLACE);
+    assert_eq!(output.status.code(), Some(2));
+    assert!(error_of(&output).contains("code.rs:1"), "{}", error_of(&output));
+    assert!(!error_of(&output).contains(".mylines-"), "{}", error_of(&output));
+    assert_eq!(repository.read("code.rs"), "fn first( {\n");
+    assert_eq!(names_in(&repository), [".git", "code.rs"]);
 }

@@ -57,7 +57,7 @@ fn run() -> Result<u8, String> {
         Action::Version => return print(VERSION).map(|()| 0),
         Action::Format(options) => options,
     };
-    let formatter = Formatter::new(&options.formatter)?;
+    let formatter = Formatter::new(&options.formatter, options.is_in_place)?;
     let results = match options.staged {
         true => staged::format(&formatter, &options)?,
         false => format_in_folder(&formatter, &options)?,

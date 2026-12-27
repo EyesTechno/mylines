@@ -1,8 +1,10 @@
-//! The command of the formatter: it reads the code and writes it with format.
+//! The command of the formatter.
 
 use crate::choice::Judge;
+use crate::disk::Copy;
 use crate::lines;
 use crate::process::output_with_input;
+use std::fs;
 use std::process::Command;
 
 /// In the command, this is the path of the file.
@@ -12,27 +14,55 @@ const MOST_ERROR_LINES: usize = 3;
 pub struct Formatter {
     program: String,
     arguments: Vec<String>,
+    /// It does not read the code from its input: it rewrites a file.
+    is_in_place: bool,
 }
 
 impl Formatter {
-    pub fn new(command: &str) -> Result<Self, String> {
+    pub fn new(command: &str, is_in_place: bool) -> Result<Self, String> {
         let mut words = words(command)?.into_iter();
         let program = words.next().ok_or("the command of the formatter is empty")?;
-        Ok(Formatter { program, arguments: words.collect() })
+        let mut arguments: Vec<_> = words.collect();
+        if is_in_place && !arguments.iter().any(|argument| argument.contains(PATH_MARK)) {
+            arguments.push(PATH_MARK.to_string());
+        }
+        Ok(Formatter { program, arguments, is_in_place })
     }
 
     pub fn format(&self, path: &str, text: &[u8]) -> Result<Vec<u8>, String> {
+        let formatted = if self.is_in_place { self.rewrite_copy(path, text)? } else { self.run(path, text)? };
+        if formatted.is_empty() && !text.is_empty() {
+            let expected = match self.is_in_place {
+                true => "write the result in the file, but it left it empty",
+                false => {
+                    "read the code and write the result, but it wrote nothing. If it rewrites files, use --in-place"
+                }
+            };
+            return Err(format!("'{}' has to {expected}", self.program));
+        }
+        Ok(with_line_endings_of(text, formatted))
+    }
+
+    /// The copy is in the folder of the file, where the formatter finds the same configuration.
+    fn rewrite_copy(&self, path: &str, text: &[u8]) -> Result<Vec<u8>, String> {
+        let copy = Copy::next_to(path);
+        copy.write(text)?;
+        let copy_path = copy.path.to_string_lossy();
+        self.run(&copy_path, &[]).map_err(|message| message.replace(&*copy_path, path))?;
+        fs::read(&copy.path).map_err(|error| format!("cannot read what '{}' wrote: {error}", self.program))
+    }
+
+    /// What the formatter writes to its output.
+    fn run(&self, path: &str, input: &[u8]) -> Result<Vec<u8>, String> {
         let mut command = Command::new(&self.program);
         command.args(self.arguments.iter().map(|argument| argument.replace(PATH_MARK, path)));
-        let output =
-            output_with_input(&mut command, text).map_err(|error| format!("cannot run '{}': {error}", self.program))?;
+        let output = output_with_input(&mut command, input)
+            .map_err(|error| format!("cannot run '{}': {error}", self.program))?;
         if !output.status.success() {
-            return Err(format!("'{}' failed: {}", self.program, first_lines(&output.stderr)));
+            let message = if output.stderr.is_empty() { &output.stdout } else { &output.stderr };
+            return Err(format!("'{}' failed: {}", self.program, first_lines(message)));
         }
-        if output.stdout.is_empty() && !text.is_empty() {
-            return Err(format!("'{}' has to read the code and write the result, but it wrote nothing", self.program));
-        }
-        Ok(with_line_endings_of(text, output.stdout))
+        Ok(output.stdout)
     }
 }
 
