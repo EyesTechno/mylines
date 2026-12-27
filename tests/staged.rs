@@ -40,8 +40,6 @@ impl Repository {
         fs::write(&hook, format!("#!/bin/sh\n'{program}' --staged '{RUSTFMT}'\n")).unwrap();
         #[cfg(unix)]
         make_executable(&hook);
-        self.git(&["config", "user.name", "Ana"]);
-        self.git(&["config", "user.email", "ana@example.com"]);
         self
     }
 }
@@ -236,8 +234,6 @@ fn with_two_branches(name: &str) -> Repository {
         repository.commit();
     }
     repository.git(&["switch", "--quiet", "one"]);
-    repository.git(&["config", "user.name", "Ana"]);
-    repository.git(&["config", "user.email", "ana@example.com"]);
     repository
 }
 

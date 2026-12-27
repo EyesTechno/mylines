@@ -32,6 +32,9 @@ impl Repository {
         let repository = Repository(path);
         repository.git(&["init", "--quiet", "--initial-branch=main"]);
         repository.git(&["config", "core.autocrlf", "false"]);
+        // Git needs a name for a commit and also for a merge, and a CI machine has none.
+        repository.git(&["config", "user.name", "Ana"]);
+        repository.git(&["config", "user.email", "ana@example.com"]);
         repository
     }
 
@@ -55,7 +58,7 @@ impl Repository {
 
     pub fn commit(&self) {
         self.git(&["add", "--all"]);
-        self.git(&["-c", "user.name=Ana", "-c", "user.email=ana@example.com", "commit", "--quiet", "--message=change"]);
+        self.git(&["commit", "--quiet", "--message=change"]);
     }
 
     pub fn git(&self, arguments: &[&str]) {
