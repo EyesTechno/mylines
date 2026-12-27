@@ -1,15 +1,32 @@
 //! What changed, according to git.
 
 use crate::disk::COPY_PREFIX;
+use crate::lines;
 use crate::process::output_with_input;
 use std::io;
 use std::process::{Command, Output, Stdio};
 
-/// A file with changes, and what it was before.
+/// A file with changes.
 pub struct ChangedFile {
     pub path: String,
-    /// Empty for a new file: all its lines are of the person.
-    pub base: Vec<u8>,
+    /// The name for git of the text before, or `None` for a new file.
+    before: Option<String>,
+}
+
+impl ChangedFile {
+    /// The text before, with the line endings that git gives to a file in the folder. With
+    /// `core.autocrlf` they are `\r\n`, but `current` can have `\n`, and for git that is not a change.
+    pub fn text_before(&self, current: &[u8]) -> Result<Vec<u8>, String> {
+        let Some(name) = &self.before else {
+            return Ok(Vec::new());
+        };
+        let text = git(&["cat-file", "--filters", name], &[])?;
+        if !lines::uses_crlf(&text) || lines::uses_crlf(current) {
+            return Ok(text);
+        }
+        let in_commit = git(&["cat-file", "blob", name], &[])?;
+        Ok(if lines::uses_crlf(&in_commit) { text } else { lines::to_lf(&text) })
+    }
 }
 
 /// The files of the current folder that changed since a commit. With `since`, also what the commits
@@ -48,8 +65,8 @@ fn tracked_files(commit: &str, paths: &[String]) -> Result<Vec<ChangedFile>, Str
     while let (Some(status), Some(old_path)) = (fields.next(), fields.next()) {
         let has_new_path = status.starts_with(['R', 'C']);
         let path = if has_new_path { fields.next().unwrap_or(old_path) } else { old_path };
-        let base = if status == "A" { Vec::new() } else { content(commit, old_path)? };
-        files.push(ChangedFile { path: path.to_string(), base });
+        let before = (status != "A").then(|| format!("{commit}:./{old_path}"));
+        files.push(ChangedFile { path: path.to_string(), before });
     }
     Ok(files)
 }
@@ -58,12 +75,7 @@ fn new_files(paths: &[String]) -> Result<Vec<ChangedFile>, String> {
     let output = text(git(&["ls-files", "--others", "--exclude-standard", "-z"], paths)?)?;
     let is_copy = |path: &&str| path.split('/').any(|name| name.starts_with(COPY_PREFIX));
     let paths = output.split_terminator('\0').filter(|path| !is_copy(path));
-    Ok(paths.map(|path| ChangedFile { path: path.to_string(), base: Vec::new() }).collect())
-}
-
-/// With `--filters` the line endings are the ones that the file has in the folder.
-fn content(commit: &str, path: &str) -> Result<Vec<u8>, String> {
-    git(&["cat-file", "--filters", &format!("{commit}:./{path}")], &[])
+    Ok(paths.map(|path| ChangedFile { path: path.to_string(), before: None }).collect())
 }
 
 pub fn git(options: &[&str], paths: &[String]) -> Result<Vec<u8>, String> {

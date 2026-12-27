@@ -6,7 +6,7 @@ use crate::disk::{self, Replacement};
 use crate::formatter::{Formatter, SameFormat};
 use crate::git::{git, git_with_input, last_commit, text};
 use crate::options::Options;
-use crate::{format_text, in_parallel, merge, FileResult, Finished};
+use crate::{format_text, in_parallel, merge, FileResult, Finished, Tools};
 use std::path::Path;
 
 const FILE_MODES: [&str; 2] = ["100644", "100755"];
@@ -47,7 +47,7 @@ struct Ready {
     in_folder: Option<Replacement>,
 }
 
-pub fn format(formatter: &Formatter, options: &Options) -> Result<Vec<FileResult>, String> {
+pub fn format(tools: &Tools, options: &Options) -> Result<Vec<FileResult>, String> {
     if let Some(reason) = reason_to_do_nothing(options.check) {
         eprintln!("mylines: nothing formatted, because {reason}");
         return Ok(Vec::new());
@@ -57,7 +57,7 @@ pub fn format(formatter: &Formatter, options: &Options) -> Result<Vec<FileResult
     let files_and_conversions: Vec<_> = files.iter().zip(conversions).collect();
     let plans = in_parallel(&files_and_conversions, |(file, conversion)| match conversion {
         Some(name) => Ok(left_alone(&format!("git changes its text with '{name}'"))),
-        None => plan(file, formatter, options.check),
+        None => plan(file, tools, options.check),
     });
     // Everything is ready before the first change, so an error until here leaves all as it was.
     save(files, plans, &options.paths)
@@ -115,13 +115,13 @@ fn conversions(files: &[StagedFile]) -> Result<Vec<Option<String>>, String> {
     Ok(fields.chunks(3 * CONVERSIONS.len()).map(conversion).collect())
 }
 
-fn plan(file: &StagedFile, formatter: &Formatter, check: bool) -> Result<Plan, String> {
+fn plan(file: &StagedFile, tools: &Tools, check: bool) -> Result<Plan, String> {
     if file.status == UNRESOLVED {
         return Ok(left_alone("it has a conflict"));
     }
-    let base = if file.status == NEW { Vec::new() } else { content(&file.old_blob)? };
+    let before = if file.status == NEW { Vec::new() } else { content(&file.old_blob)? };
     let staged = content(&file.blob)?;
-    let Some(outcome) = format_text(&file.path, &base, &staged, formatter)? else {
+    let Some(outcome) = format_text(&file.path, &before, &staged, tools)? else {
         return Ok(Plan { finished: Finished::Nothing, rewrite: None });
     };
     if check || outcome.text == staged {
@@ -130,7 +130,7 @@ fn plan(file: &StagedFile, formatter: &Formatter, check: bool) -> Result<Plan, S
     let Some(in_folder_before) = disk::read(&file.path)? else {
         return Ok(left_alone("in the folder it is missing, or it is a link"));
     };
-    match with_same_edits(&file.path, &staged, &outcome, &in_folder_before, formatter) {
+    match with_same_edits(&file.path, &staged, &outcome, &in_folder_before, &tools.formatter) {
         Err(reason) => Ok(left_alone(reason)),
         Ok(in_folder) => {
             let blob = store(&outcome.text)?;

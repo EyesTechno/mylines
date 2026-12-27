@@ -8,7 +8,8 @@ use std::ops::Range;
 
 /// If a line of the person needs more lines of other people than this, it stays without format.
 const MOST_EXTRA_LINES: usize = 20;
-const MOST_ROUNDS: usize = 4;
+/// Each round only adds format, so it ends alone. Large changes have needed five.
+const MOST_ROUNDS: usize = 10;
 
 /// Says if a text is the same code as the original one.
 pub trait Judge {
@@ -24,39 +25,44 @@ pub struct Outcome {
     pub left: Vec<Range<usize>>,
 }
 
-/// Formats only the lines of `current` that are not in `base`.
-pub fn format_touched(base: &[u8], current: &[u8], formatted: &[u8], judge: &mut impl Judge) -> Outcome {
-    let (mut text, left) = format_once(base, current, formatted, judge);
+/// Formats only the lines of `current` that `touched_lines` says.
+pub fn format_touched(
+    touched_lines: impl Fn(&[u8]) -> Result<Vec<bool>, String>,
+    current: &[u8],
+    formatted: &[u8],
+    judge: &mut impl Judge,
+) -> Result<Outcome, String> {
+    if current == formatted {
+        return Ok(Outcome { text: current.to_vec(), changed: Vec::new(), left: Vec::new() });
+    }
+    let (mut text, left) = format_once(touched_lines(current)?, current, formatted, judge);
     // Between equal lines, a diff has to guess which one is new. After the first changes the guess can
     // be another one, and without this a second run of the program would find more to do.
+    let mut previous = current.to_vec();
     for _ in 1..MOST_ROUNDS {
-        let (next, _) = format_once(base, &text, formatted, judge);
-        if next == text {
+        if text == previous {
             break;
         }
-        text = next;
+        let (next, _) = format_once(touched_lines(&text)?, &text, formatted, judge);
+        previous = std::mem::replace(&mut text, next);
     }
     let changes = lines::compare(&lines::split(current), &lines::split(&text));
-    Outcome { text, changed: changes.into_iter().map(|change| change.old).collect(), left }
+    Ok(Outcome { text, changed: changes.into_iter().map(|change| change.old).collect(), left })
 }
 
-fn format_once(base: &[u8], current: &[u8], formatted: &[u8], judge: &mut impl Judge) -> (Vec<u8>, Vec<Range<usize>>) {
-    let (base, current, formatted) = (lines::split(base), lines::split(current), lines::split(formatted));
-    let is_touched = touched_lines(&base, &current);
+fn format_once(
+    is_touched: Vec<bool>,
+    current: &[u8],
+    formatted: &[u8],
+    judge: &mut impl Judge,
+) -> (Vec<u8>, Vec<Range<usize>>) {
+    let (current, formatted) = (lines::split(current), lines::split(formatted));
     let changes = edits::between(&current, &formatted);
     let wanted: Vec<_> = changes.iter().map(|change| touches(change, &current, &is_touched)).collect();
     let mut chooser = Chooser { current: &current, formatted: &formatted, changes: &changes, is_touched, judge };
     let chosen = chooser.choose(&wanted);
     let left = (0..changes.len()).filter(|&index| wanted[index] && !chosen[index]);
     (chooser.text_with(&chosen), left.map(|index| changes[index].old.clone()).collect())
-}
-
-fn touched_lines(base: &[&[u8]], current: &[&[u8]]) -> Vec<bool> {
-    let mut is_touched = vec![false; current.len()];
-    for change in lines::compare(base, current) {
-        is_touched[change.new].fill(true);
-    }
-    is_touched
 }
 
 fn touches(change: &Change, current: &[&[u8]], is_touched: &[bool]) -> bool {
@@ -221,10 +227,10 @@ mod tests {
     /// Formats a file of this many lines, where only the first one is from the person.
     fn with_one_touched_line(line_count: usize) -> Outcome {
         let lines = |form: fn(usize) -> String| (0..line_count).map(form).collect::<String>();
-        let base = lines(|number| if number == 0 { "old\n".into() } else { format!("a={number}\n") });
         let current = lines(|number| format!("a={number}\n"));
         let formatted = lines(|number| format!("a = {number}\n"));
-        format_touched(base.as_bytes(), current.as_bytes(), formatted.as_bytes(), &mut AllOrNothing)
+        let only_the_first = |_: &[u8]| Ok((0..line_count).map(|line| line == 0).collect());
+        format_touched(only_the_first, current.as_bytes(), formatted.as_bytes(), &mut AllOrNothing).unwrap()
     }
 
     #[test]
