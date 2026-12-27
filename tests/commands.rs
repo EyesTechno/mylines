@@ -37,6 +37,17 @@ fn a_line_that_needs_other_lines_takes_them_too() {
     assert_eq!(repository.formatted(code), "fn a() {\n  call(10, 2);\n  let b=1;\n}\n");
 }
 
+/// With this size, the formatter runs twice at the same time.
+#[test]
+fn a_large_file_gets_format_only_in_the_changed_line() {
+    let old_code: String = (0..5000).map(|number| format!("fn f{number}() {{\n  let a=1;\n  let b=2;\n}}\n")).collect();
+    let repository = Repository::new("large_file");
+    repository.write("code.rs", &old_code);
+    repository.commit();
+    let with_line = |line: &str| old_code.replacen("fn f9() {\n  let a=1;", &format!("fn f9() {{\n  {line}"), 1);
+    assert_eq!(repository.formatted(&with_line("let a=add( 2,3 );")), with_line("let a = add(2, 3);"));
+}
+
 #[test]
 fn a_second_run_changes_nothing() {
     let repository = Repository::with_old_code("second_run");

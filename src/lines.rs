@@ -1,5 +1,7 @@
 //! Lines of a text, and which ones differ between two texts.
 
+use std::collections::HashMap;
+use std::hash::Hash;
 use std::ops::Range;
 
 /// The lines of `old` that become the lines of `new`. One of the two can be empty.
@@ -42,9 +44,17 @@ pub fn to_lf(text: &[u8]) -> Vec<u8> {
 }
 
 /// The smallest set of changes, found with the algorithm of Myers in linear space.
-pub fn compare<T: PartialEq>(old: &[T], new: &[T]) -> Vec<Change> {
+pub fn compare<T: Eq + Hash>(old: &[T], new: &[T]) -> Vec<Change> {
+    // In a large file, the algorithm compares lines millions of times, and numbers are faster than texts.
+    let mut numbers = HashMap::new();
+    let mut number_of = |line| {
+        let next = numbers.len() as u32;
+        *numbers.entry(line).or_insert(next)
+    };
+    let old: Vec<_> = old.iter().map(&mut number_of).collect();
+    let new: Vec<_> = new.iter().map(&mut number_of).collect();
     let mut changes = Vec::new();
-    compare_part(old, new, 0..old.len(), 0..new.len(), &mut changes);
+    compare_part(&old, &new, 0..old.len(), 0..new.len(), &mut changes);
     changes
 }
 
@@ -99,21 +109,32 @@ fn common_end<T: PartialEq>(old: &[T], new: &[T]) -> usize {
 
 /// How far each diagonal has got. Diagonals go from `-limit` to `limit`.
 struct Reach {
-    furthest: Vec<usize>,
+    furthest: Vec<i32>,
     limit: isize,
 }
 
+/// The value of a diagonal that has not started. It is less than all the others.
+const NOT_STARTED: i32 = -1;
+
 impl Reach {
     fn new(limit: isize) -> Self {
-        Reach { furthest: vec![0; (2 * limit + 1) as usize], limit }
+        let mut reach = Reach { furthest: vec![NOT_STARTED; (2 * limit + 1) as usize], limit };
+        // The first step comes from here.
+        reach.set(1, 0);
+        reach
+    }
+
+    fn index(&self, diagonal: isize) -> usize {
+        (diagonal + self.limit) as usize
     }
 
     fn get(&self, diagonal: isize) -> usize {
-        self.furthest[(diagonal + self.limit) as usize]
+        self.furthest[self.index(diagonal)].max(0) as usize
     }
 
     fn set(&mut self, diagonal: isize, position: usize) {
-        self.furthest[(diagonal + self.limit) as usize] = position;
+        let index = self.index(diagonal);
+        self.furthest[index] = position as i32;
     }
 
     fn has(&self, diagonal: isize) -> bool {
@@ -121,11 +142,10 @@ impl Reach {
     }
 
     /// Where a path with one more difference arrives, before it follows the equal lines.
-    fn step(&self, diagonal: isize, differences: isize) -> (usize, usize) {
-        let comes_from_above =
-            diagonal == -differences || (diagonal != differences && self.get(diagonal - 1) < self.get(diagonal + 1));
-        let old = if comes_from_above { self.get(diagonal + 1) } else { self.get(diagonal - 1) + 1 };
-        (old, (old as isize - diagonal) as usize)
+    fn step(&self, diagonal: isize) -> (usize, usize) {
+        let index = self.index(diagonal);
+        let old = self.furthest[index + 1].max(self.furthest[index - 1] + 1);
+        (old as usize, (old as isize - diagonal) as usize)
     }
 }
 
@@ -142,7 +162,7 @@ fn middle<T: PartialEq>(old: &[T], new: &[T]) -> Option<(usize, usize)> {
 
     for differences in 0..=most_differences {
         for diagonal in (-differences..=differences).step_by(2) {
-            let (old_start, new_start) = forward.step(diagonal, differences);
+            let (old_start, new_start) = forward.step(diagonal);
             let is_inside = old_start < old_length && new_start < new_length;
             let equal = if is_inside { common_start(&old[old_start..], &new[new_start..]) } else { 0 };
             forward.set(diagonal, old_start + equal);
@@ -153,7 +173,7 @@ fn middle<T: PartialEq>(old: &[T], new: &[T]) -> Option<(usize, usize)> {
             }
         }
         for diagonal in (-differences..=differences).step_by(2) {
-            let (old_done, new_done) = backward.step(diagonal, differences);
+            let (old_done, new_done) = backward.step(diagonal);
             let is_inside = old_done < old_length && new_done < new_length;
             let equal = match is_inside {
                 true => common_end(&old[..old_length - old_done], &new[..new_length - new_done]),

@@ -10,10 +10,15 @@ use std::fs;
 use std::path::Path;
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::OnceLock;
+use std::thread;
 
 /// In the command, this is the path of the file.
 const PATH_MARK: &str = "{}";
 const MOST_ERROR_LINES: usize = 3;
+/// With this many bytes, the formatter can take seconds. Then it runs twice at the same time, also if the
+/// second result may not be needed.
+const LARGE_TEXT: usize = 200_000;
 
 pub struct Formatter {
     program: String,
@@ -161,27 +166,34 @@ fn words(command: &str) -> Result<Vec<String>, String> {
 
 /// Two texts are the same code if the formatter turns them into the same text.
 pub struct SameFormat<'a> {
-    pub formatter: &'a Formatter,
-    pub path: &'a str,
-    pub formatted: &'a [u8],
+    formatter: &'a Formatter,
+    path: &'a str,
+    formatted: &'a [u8],
     /// What the formatter makes of its own result. It is only asked for when it is needed.
-    pub formatted_twice: Option<Vec<u8>>,
+    formatted_twice: OnceLock<Vec<u8>>,
 }
 
-impl SameFormat<'_> {
-    fn formatted_twice(&mut self) -> &[u8] {
-        let (formatter, path, formatted) = (self.formatter, self.path, self.formatted);
-        self.formatted_twice.get_or_insert_with(|| formatter.format(path, formatted).unwrap_or_default())
+impl<'a> SameFormat<'a> {
+    pub fn new(formatter: &'a Formatter, path: &'a str, formatted: &'a [u8]) -> Self {
+        SameFormat { formatter, path, formatted, formatted_twice: OnceLock::new() }
+    }
+
+    fn formatted_twice(&self) -> &[u8] {
+        let format = || self.formatter.format(self.path, self.formatted).unwrap_or_default();
+        self.formatted_twice.get_or_init(format)
     }
 }
 
 impl Judge for SameFormat<'_> {
     fn is_same_code(&mut self, text: &[u8]) -> bool {
+        let result = thread::scope(|scope| {
+            if text.len() >= LARGE_TEXT {
+                scope.spawn(|| self.formatted_twice());
+            }
+            self.formatter.format(self.path, text)
+        });
         // Broken code makes the formatter fail.
-        let Ok(result) = self.formatter.format(self.path, text) else {
-            return false;
-        };
-        result == self.formatted || result == self.formatted_twice()
+        result.is_ok_and(|result| result == self.formatted || result == self.formatted_twice())
     }
 }
 

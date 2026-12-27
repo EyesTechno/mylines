@@ -151,7 +151,7 @@ pub fn format_text(path: &str, before: &TextBefore, current: &[u8], tools: &Tool
     }
     let formatter = &tools.formatter;
     let formatted = formatter.format_code(path, current)?;
-    let mut judge = SameFormat { formatter, path, formatted: &formatted, formatted_twice: None };
+    let mut judge = SameFormat::new(formatter, path, &formatted);
     choice::format_touched(|text| before.touched_lines(text), current, &formatted, &mut judge).map(Some)
 }
 

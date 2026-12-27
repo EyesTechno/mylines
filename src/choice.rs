@@ -4,6 +4,7 @@
 use crate::edits;
 use crate::indent::{self, Line};
 use crate::lines::{self, Change};
+use std::collections::HashMap;
 use std::ops::Range;
 
 /// If a line of the person needs more lines of other people than this, it stays without format.
@@ -35,7 +36,8 @@ pub fn format_touched(
     if current == formatted {
         return Ok(Outcome { text: current.to_vec(), changed: Vec::new(), left: Vec::new() });
     }
-    let (mut text, left) = format_once(touched_lines(current)?, current, formatted, judge);
+    let mut answers = Answers { judge, known: HashMap::from([(current.to_vec(), true)]) };
+    let (mut text, left) = format_once(touched_lines(current)?, current, formatted, &mut answers);
     // Between equal lines, a diff has to guess which one is new. After the first changes the guess can
     // be another one, and without this a second run of the program would find more to do.
     let mut previous = current.to_vec();
@@ -43,23 +45,35 @@ pub fn format_touched(
         if text == previous {
             break;
         }
-        let (next, _) = format_once(touched_lines(&text)?, &text, formatted, judge);
+        let (next, _) = format_once(touched_lines(&text)?, &text, formatted, &mut answers);
         previous = std::mem::replace(&mut text, next);
     }
     let changes = lines::compare(&lines::split(current), &lines::split(&text));
     Ok(Outcome { text, changed: changes.into_iter().map(|change| change.old).collect(), left })
 }
 
+/// The judge runs the formatter, which can take seconds, so it gets each text only once.
+struct Answers<'a, J: Judge> {
+    judge: &'a mut J,
+    known: HashMap<Vec<u8>, bool>,
+}
+
+impl<J: Judge> Answers<'_, J> {
+    fn is_same_code(&mut self, text: Vec<u8>) -> bool {
+        *self.known.entry(text).or_insert_with_key(|text| self.judge.is_same_code(text))
+    }
+}
+
 fn format_once(
     is_touched: Vec<bool>,
     current: &[u8],
     formatted: &[u8],
-    judge: &mut impl Judge,
+    answers: &mut Answers<impl Judge>,
 ) -> (Vec<u8>, Vec<Range<usize>>) {
     let (current, formatted) = (lines::split(current), lines::split(formatted));
     let changes = edits::between(&current, &formatted);
     let wanted: Vec<_> = changes.iter().map(|change| touches(change, &current, &is_touched)).collect();
-    let mut chooser = Chooser { current: &current, formatted: &formatted, changes: &changes, is_touched, judge };
+    let mut chooser = Chooser { current: &current, formatted: &formatted, changes: &changes, is_touched, answers };
     let chosen = chooser.choose(&wanted);
     let left = (0..changes.len()).filter(|&index| wanted[index] && !chosen[index]);
     (chooser.text_with(&chosen), left.map(|index| changes[index].old.clone()).collect())
@@ -75,25 +89,42 @@ fn touches(change: &Change, current: &[&[u8]], is_touched: &[bool]) -> bool {
     neighbours.into_iter().any(|line| is_touched[line] && !current[line].trim_ascii().is_empty())
 }
 
-struct Chooser<'a, J: Judge> {
+struct Chooser<'a, 'b, J: Judge> {
     current: &'a [&'a [u8]],
     formatted: &'a [&'a [u8]],
     changes: &'a [Change],
     is_touched: Vec<bool>,
-    judge: &'a mut J,
+    answers: &'a mut Answers<'b, J>,
 }
 
-impl<J: Judge> Chooser<'_, J> {
+impl<J: Judge> Chooser<'_, '_, J> {
     fn choose(&mut self, wanted: &[bool]) -> Vec<bool> {
         if self.is_valid(wanted) {
             return wanted.to_vec();
         }
-        let groups: Vec<_> = runs(wanted).into_iter().flat_map(|run| self.valid_parts(run)).collect();
+        let groups = self.valid_groups(&runs(wanted));
         let together = self.only(&groups);
         if self.is_valid(&together) {
             return together;
         }
         self.add_one_by_one(groups)
+    }
+
+    /// Makes each run valid, for runs that are not valid together. Normally only a few of them need other
+    /// lines, and halves find those with fewer questions to the formatter than asking for each run.
+    fn valid_groups(&mut self, runs: &[Range<usize>]) -> Vec<Range<usize>> {
+        if let [run] = runs {
+            return self.valid_parts(run.clone());
+        }
+        let (above, below) = runs.split_at(runs.len() / 2);
+        if self.is_valid(&self.only(above)) {
+            // Then the problem is in the half below, and there is no need to ask.
+            return [above.to_vec(), self.valid_groups(below)].concat();
+        }
+        let above = self.valid_groups(above);
+        let is_below_valid = self.is_valid(&self.only(below));
+        let below = if is_below_valid { below.to_vec() } else { self.valid_groups(below) };
+        [above, below].concat()
     }
 
     /// Each group is valid alone, but two of them may not be valid together.
@@ -169,7 +200,10 @@ impl<J: Judge> Chooser<'_, J> {
     fn is_valid(&mut self, chosen: &[bool]) -> bool {
         // Nothing and everything are the original and the formatted text, which need no check.
         let is_whole = chosen.iter().all(|&is_chosen| is_chosen == chosen[0]);
-        is_whole || self.judge.is_same_code(&self.text_with(chosen))
+        is_whole || {
+            let text = self.text_with(chosen);
+            self.answers.is_same_code(text)
+        }
     }
 
     /// The current text with only some of the changes.
@@ -245,5 +279,40 @@ mod tests {
         let outcome = with_one_touched_line(MOST_EXTRA_LINES + 2);
         assert!(outcome.changed.is_empty());
         assert!(outcome.left.contains(&(0..1)));
+    }
+
+    /// Code where `close` needs the same format as `open`. It keeps all the texts that it gets.
+    #[derive(Default)]
+    struct OnlyTogether {
+        texts: Vec<Vec<u8>>,
+    }
+
+    impl Judge for OnlyTogether {
+        fn is_same_code(&mut self, text: &[u8]) -> bool {
+            self.texts.push(text.to_vec());
+            let text = String::from_utf8_lossy(text);
+            text.contains("open = 1") == text.contains("close = 1")
+        }
+    }
+
+    #[test]
+    fn one_place_that_needs_another_line_does_not_make_the_others_ask() {
+        const PLACES: usize = 64;
+        let place = |number| if number == PLACES / 3 { "open=1\nclose=1\n---\n" } else { "own=1\n---\n" };
+        let current: String = (0..PLACES).map(place).collect();
+        let formatted = current.replace('=', " = ");
+        let from_the_person = |text: &[u8]| {
+            let is_own = |line: &&[u8]| line.starts_with(b"open") || line.starts_with(b"own");
+            Ok(lines::split(text).iter().map(is_own).collect())
+        };
+        let mut judge = OnlyTogether::default();
+        let outcome = format_touched(from_the_person, current.as_bytes(), formatted.as_bytes(), &mut judge).unwrap();
+        assert_eq!(String::from_utf8(outcome.text).unwrap(), formatted);
+
+        let question_count = judge.texts.len();
+        assert!(question_count < PLACES / 4, "{question_count} questions");
+        judge.texts.sort();
+        judge.texts.dedup();
+        assert_eq!(judge.texts.len(), question_count, "it asked twice for the same text");
     }
 }

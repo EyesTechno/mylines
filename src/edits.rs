@@ -60,6 +60,7 @@ fn next_cut(
 ) -> Option<(usize, usize)> {
     let (mut old, mut new) = start;
     let (mut old_text, mut new_text) = (Vec::new(), Vec::new());
+    let mut equal = 0;
     loop {
         if old_text.len() <= new_text.len() && old < end.0 {
             old_text.extend(firm_bytes(current[old]));
@@ -71,9 +72,10 @@ fn next_cut(
             return None;
         }
         let shared = old_text.len().min(new_text.len());
-        if old_text[..shared] != new_text[..shared] {
+        if old_text[equal..shared] != new_text[equal..shared] {
             return None;
         }
+        equal = shared;
         if old_text.len() == new_text.len() && shared > 0 {
             break;
         }
