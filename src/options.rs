@@ -13,6 +13,7 @@ FORMATTER is a command that reads the code and writes it with format. {} is the 
 PATH is a file, a folder or a pattern of git. Without it, all the changed files of this folder.
 
       --since REF    also the lines that this branch changed since it left REF, such as origin/main
+      --staged       only the staged lines, for a commit hook. The format is staged too, and nothing else is
       --check        change nothing, and exit with 1 if a line of yours needs format
   -h, --help
   -V, --version
@@ -30,6 +31,7 @@ pub struct Options {
     pub formatter: String,
     pub paths: Vec<String>,
     pub since: Option<String>,
+    pub staged: bool,
     pub check: bool,
 }
 
@@ -41,6 +43,7 @@ pub fn parse(arguments: impl Iterator<Item = String>) -> Result<Action, String> 
         match argument.as_str() {
             "-h" | "--help" => return Ok(Action::Help),
             "-V" | "--version" => return Ok(Action::Version),
+            "--staged" => options.staged = true,
             "--check" => options.check = true,
             "--since" => options.since = Some(arguments.next().ok_or("--since needs a branch or a commit")?),
             option if option.starts_with('-') => {
@@ -48,6 +51,9 @@ pub fn parse(arguments: impl Iterator<Item = String>) -> Result<Action, String> 
             }
             _ => words.push(argument),
         }
+    }
+    if options.staged && options.since.is_some() {
+        return Err("--staged and --since do not go together".to_string());
     }
     let mut words = words.into_iter();
     options.formatter = words.next().ok_or("which formatter? For example: mylines \"black -q -\" '*.py'")?;

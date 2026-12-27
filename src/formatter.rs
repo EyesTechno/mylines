@@ -1,9 +1,9 @@
 //! The command of the formatter: it reads the code and writes it with format.
 
 use crate::choice::Judge;
-use std::io::Write;
-use std::process::{Command, Stdio};
-use std::thread;
+use crate::lines;
+use crate::process::output_with_input;
+use std::process::Command;
 
 /// In the command, this is the path of the file.
 const PATH_MARK: &str = "{}";
@@ -22,21 +22,10 @@ impl Formatter {
     }
 
     pub fn format(&self, path: &str, text: &[u8]) -> Result<Vec<u8>, String> {
-        let mut child = Command::new(&self.program)
-            .args(self.arguments.iter().map(|argument| argument.replace(PATH_MARK, path)))
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .map_err(|error| format!("cannot run '{}': {error}", self.program))?;
-        let mut input = child.stdin.take().expect("the input is a pipe");
-        let output = thread::scope(|scope| {
-            // From another thread, because the formatter may write before it has read everything. It
-            // may also end without reading: then its own message says why.
-            scope.spawn(move || input.write_all(text));
-            child.wait_with_output()
-        });
-        let output = output.map_err(|error| error.to_string())?;
+        let mut command = Command::new(&self.program);
+        command.args(self.arguments.iter().map(|argument| argument.replace(PATH_MARK, path)));
+        let output =
+            output_with_input(&mut command, text).map_err(|error| format!("cannot run '{}': {error}", self.program))?;
         if !output.status.success() {
             return Err(format!("'{}' failed: {}", self.program, first_lines(&output.stderr)));
         }
@@ -55,17 +44,10 @@ fn first_lines(message: &[u8]) -> String {
 
 /// Some formatters write `\n` always. In a file with `\r\n`, that would change every line.
 fn with_line_endings_of(original: &[u8], formatted: Vec<u8>) -> Vec<u8> {
-    let uses_crlf = |text: &[u8]| text.windows(2).any(|pair| pair == b"\r\n");
-    if !uses_crlf(original) || uses_crlf(&formatted) {
-        return formatted;
+    match lines::uses_crlf(original) && !lines::uses_crlf(&formatted) {
+        true => lines::to_crlf(&formatted),
+        false => formatted,
     }
-    formatted.split_inclusive(|&byte| byte == b'\n').fold(Vec::new(), |mut text, line| {
-        match line.strip_suffix(b"\n") {
-            Some(line) => text.extend([line, b"\r\n"].concat()),
-            None => text.extend(line),
-        }
-        text
-    })
 }
 
 /// Separates a command into words. Quotes keep spaces; there are no variables and no other marks.

@@ -55,6 +55,14 @@ mylines --check --since origin/main "black -q -" '*.py'   # change nothing, and 
 
 In GitHub Actions, `actions/checkout` needs `fetch-depth: 0` for that.
 
+In a commit hook, `--staged` looks only at the lines that are staged:
+
+```bash
+mylines --staged "black -q -" '*.py'
+```
+
+The format goes to what is staged and to the file in the folder. Nothing else is staged, and what you have not staged stays as it was, also in the same file. When that is not surely safe, it leaves the file alone and says why: for example, if you changed a staged line again, in a merge, or with Git LFS. It also does nothing for `git commit PATH`, because git would keep the old text staged.
+
 ## Why not just keep the parts of the diff that touch my lines?
 
 Because half of a change can break the code: the formatter may open a bracket on your line and close it on another one, or move a whole block. `mylines` checks its result with the formatter itself. If the formatter turns the result and your original file into the same text, they are the same code. If not, it adds the fewest other lines that make it true. If that needs more than 20 lines, it leaves yours alone and says so.
@@ -80,7 +88,6 @@ Measured once with the final program, on the last 120 changed files of twelve pr
 ## What it does not do yet
 
 - Formatters that only rewrite files, without reading the standard input.
-- `--staged`: with changes that are only partly staged, it formats the file as it is in the folder.
 - Moved code: when a block changes its place, `mylines` may take another part as the new one than `git diff` does. That is why 12 lines of three.js have no format in the table.
 - Reordering imports: a new import gets its format, but it may stay where you wrote it.
 
