@@ -181,3 +181,27 @@ fn an_error_in_a_copy_names_the_file_and_leaves_nothing() {
     assert_eq!(repository.read("code.rs"), "fn first( {\n");
     assert_eq!(names_in(&repository), [".git", "code.rs"]);
 }
+
+#[cfg(windows)]
+#[test]
+fn a_cmd_program_works_as_in_a_terminal() {
+    let repository = Repository::with_old_code("cmd");
+    repository.write("my tools/format.cmd", "@rustfmt --edition 2021 %*\r\n");
+    let path = std::env::var("PATH").unwrap();
+    let path = format!("{};{path}", repository.0.join("my tools").display());
+    for (name, formatter) in [("in path", "format"), ("in folder", "'my tools/format'"), ("full name", "format.cmd")] {
+        for in_place in [&[][..], &["--in-place"]] {
+            let name = format!("{name} & 100% {}.rs", in_place.len());
+            repository.write(&name, "fn a( ) {}\n");
+            let output = std::process::Command::new(env!("CARGO_BIN_EXE_mylines"))
+                .args(in_place)
+                .args([formatter, &name])
+                .env("PATH", &path)
+                .current_dir(&repository.0)
+                .output()
+                .unwrap();
+            assert_eq!(output_of(&output), format!("{name}:1\n"), "{}", error_of(&output));
+            assert_eq!(repository.read(&name), "fn a() {}\n");
+        }
+    }
+}

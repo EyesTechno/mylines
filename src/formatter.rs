@@ -4,6 +4,7 @@ use crate::choice::Judge;
 use crate::disk::Copy;
 use crate::lines;
 use crate::process::output_with_input;
+use crate::program;
 use std::fs;
 use std::process::Command;
 
@@ -54,7 +55,7 @@ impl Formatter {
 
     /// What the formatter writes to its output.
     fn run(&self, path: &str, input: &[u8]) -> Result<Vec<u8>, String> {
-        let mut command = Command::new(&self.program);
+        let mut command = Command::new(program::find(&self.program));
         command.args(self.arguments.iter().map(|argument| argument.replace(PATH_MARK, path)));
         let output = output_with_input(&mut command, input)
             .map_err(|error| format!("cannot run '{}': {error}", self.program))?;
