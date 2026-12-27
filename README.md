@@ -166,6 +166,10 @@ Measured once, on the last 120 changed files of fifteen projects that were not u
 
 If you can format the whole project in one commit, do that, and add the commit to [`.git-blame-ignore-revs`](https://git-scm.com/docs/git-blame#Documentation/git-blame.txt---ignore-revs-fileltfilegt). `mylines` is for when you cannot: old code with many open branches, or a project that is not yours.
 
+## Development
+
+[CONTRIBUTING.md](CONTRIBUTING.md) says how to run the tests, where each thing is and what to send when a result is wrong.
+
 ## Licence
 
 [MIT](LICENSE)
