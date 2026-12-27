@@ -79,6 +79,25 @@ fn a_file_with_another_name_keeps_its_old_lines() {
     assert_eq!(output_of(&repository.run(&[RUSTFMT])), "other name.rs:3\n");
 }
 
+/// Both places are needed to see the move, but only the new one is in the paths or in the current folder.
+#[test]
+fn a_file_that_moved_to_another_folder_keeps_its_old_lines() {
+    let repository = Repository::new("moved_file");
+    repository.write("lib/code.rs", OLD_CODE);
+    repository.commit();
+    repository.write("src/new.rs", "fn a( ) {}\n");
+    repository.git(&["mv", "lib/code.rs", "src/code.rs"]);
+    repository.write("src/code.rs", &OLD_CODE.replace("let b=2;", "let b=5;"));
+    repository.git(&["add", "--all"]);
+    for staged in [&[][..], &["--staged"]] {
+        let run = |paths: &[&str]| repository.run(&[&["--check", RUSTFMT], staged, paths].concat());
+        assert_eq!(output_of(&run(&["src"])), "src/code.rs:3\nsrc/new.rs:1\n");
+        assert_eq!(output_of(&run(&["src/code.rs"])), "src/code.rs:3\n");
+        let inside = repository.run_in("src", &[&["--check", RUSTFMT], staged].concat());
+        assert_eq!(output_of(&inside), "code.rs:3\nnew.rs:1\n");
+    }
+}
+
 #[test]
 fn only_the_given_paths_are_read() {
     let repository = Repository::with_old_code("paths");

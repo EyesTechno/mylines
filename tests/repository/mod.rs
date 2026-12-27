@@ -64,7 +64,13 @@ impl Repository {
     }
 
     pub fn run(&self, arguments: &[&str]) -> Output {
-        Command::new(env!("CARGO_BIN_EXE_mylines")).args(arguments).current_dir(&self.0).output().unwrap()
+        self.run_in("", arguments)
+    }
+
+    /// Runs the program from a folder of the repository.
+    pub fn run_in(&self, folder: &str, arguments: &[&str]) -> Output {
+        let folder = self.0.join(folder);
+        Command::new(env!("CARGO_BIN_EXE_mylines")).args(arguments).current_dir(folder).output().unwrap()
     }
 
     /// The code after formatting the lines that changed from the old code.

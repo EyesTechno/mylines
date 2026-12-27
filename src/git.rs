@@ -3,8 +3,12 @@
 use crate::disk::COPY_PREFIX;
 use crate::lines;
 use crate::process::output_with_input;
+use std::collections::HashMap;
 use std::io;
 use std::process::{Command, Output, Stdio};
+
+/// The status that git gives to a file that was not in the last commit.
+pub const NEW: &str = "A";
 
 /// A file with changes.
 pub struct ChangedFile {
@@ -65,10 +69,38 @@ fn tracked_files(commit: &str, paths: &[String]) -> Result<Vec<ChangedFile>, Str
     while let (Some(status), Some(old_path)) = (fields.next(), fields.next()) {
         let has_new_path = status.starts_with(['R', 'C']);
         let path = if has_new_path { fields.next().unwrap_or(old_path) } else { old_path };
-        let before = (status != "A").then(|| format!("{commit}:./{old_path}"));
+        let before = (status != NEW).then(|| format!("{commit}:./{old_path}"));
         files.push(ChangedFile { path: path.to_string(), before });
     }
+    if files.iter().any(|file| file.before.is_none()) {
+        let mut moved = moved_files(commit, &[])?;
+        for file in files.iter_mut().filter(|file| file.before.is_none()) {
+            file.before = moved.remove(&file.path);
+        }
+    }
     Ok(files)
+}
+
+/// The files of the current folder that were in another place, with the name for git of the text before.
+/// Git only sees a move if it looks at both places, and one of them may not be in the paths of the
+/// person, or not even in the current folder. So this looks at the whole repository.
+pub fn moved_files(commit: &str, options: &[&str]) -> Result<HashMap<String, String>, String> {
+    let find_moved = ["-c", "diff.relative=false", "diff", "--name-status", "-z", "--find-renames", "--diff-filter=R"];
+    let output = text(git(&[&find_moved, options, &[commit]].concat(), &[])?)?;
+    let folder = current_folder()?;
+    // Three fields for each file: the status, the old path and the new one.
+    let fields: Vec<_> = output.split_terminator('\0').collect();
+    let moved = fields.chunks_exact(3).filter_map(|file| {
+        let path = file[2].strip_prefix(&folder)?;
+        Some((path.to_string(), format!("{commit}:{}", file[1])))
+    });
+    Ok(moved.collect())
+}
+
+/// The path from the top of the repository, such as `src/`, or nothing at the top.
+pub fn current_folder() -> Result<String, String> {
+    let folder = text(git(&["rev-parse", "--show-prefix"], &[])?)?;
+    Ok(folder.trim_end_matches('\n').to_string())
 }
 
 fn new_files(paths: &[String]) -> Result<Vec<ChangedFile>, String> {
