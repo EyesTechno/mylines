@@ -55,7 +55,7 @@ mylines --in-place "./scripts/format.sh" src/
 
 It gets the path of a copy, at the end of the command or where you put `{}`. The copy is a hidden file in the folder of yours, so that the formatter finds the same configuration. Your file only changes when the result is ready. If you stop the program, a copy such as `.mylines-4021-0-code.ts` can stay there: delete it.
 
-By default your lines are the ones that are not in the last commit. In a branch or in CI, `--since` adds the ones in its commits:
+Your lines are the ones that `git diff` shows as added: by default, the ones that are not in the last commit. In a branch or in CI, `--since` adds the ones in its commits:
 
 ```bash
 mylines --since origin/main "black -q -" '*.py'           # all the lines of this branch
@@ -96,7 +96,6 @@ Measured once with the final program, on the last 120 changed files of twelve pr
 
 ## What it does not do yet
 
-- Moved code: when a block changes its place, `mylines` may take another part as the new one than `git diff` does. That is why 12 lines of three.js have no format in the table.
 - Reordering imports: a new import gets its format, but it may stay where you wrote it.
 
 If you can format the whole project in one commit, do that, and add the commit to [`.git-blame-ignore-revs`](https://git-scm.com/docs/git-blame#Documentation/git-blame.txt---ignore-revs-fileltfilegt). `mylines` is for when you cannot: old code with many open branches, or a project that is not yours.

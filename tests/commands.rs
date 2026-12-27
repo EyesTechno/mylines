@@ -113,6 +113,24 @@ fn windows_line_endings_stay() {
 }
 
 #[test]
+fn line_endings_that_git_does_not_see_as_a_change_are_not_one() {
+    let repository = Repository::with_old_code("line_endings_of_git");
+    repository.git(&["config", "core.autocrlf", "true"]);
+    let code = OLD_CODE.replace("let b=2;", "let b=5;");
+    assert_eq!(repository.formatted(&code), OLD_CODE.replace("let b=2;", "let b = 5;"));
+}
+
+/// `x( );` went up, so one of the two `y( );` is new, and only git says which one.
+#[test]
+fn the_lines_that_get_format_are_the_ones_that_git_diff_shows() {
+    let repository = Repository::new("moved");
+    repository.write("code.rs", "fn a() {\n  b( );\n  y( );\n  x( );\n  y( );\n}\n");
+    repository.commit();
+    let output = repository.formatted("fn a() {\n  b( );\n  x( );\n  y( );\n  y( );\n}\n");
+    assert_eq!(output, "fn a() {\n  b( );\n  x( );\n  y( );\n  y();\n}\n");
+}
+
+#[test]
 fn code_with_an_error_stays_as_it_is_and_the_formatter_says_why() {
     let repository = Repository::with_old_code("syntax_error");
     repository.write("code.rs", "fn first( {\n");

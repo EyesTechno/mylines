@@ -17,12 +17,20 @@ mod options;
 mod process;
 mod program;
 mod staged;
+mod touched;
 
 use choice::Outcome;
 use disk::Replacement;
 use formatter::{Formatter, SameFormat};
 use git::ChangedFile;
 use options::{Action, Options, HELP};
+use touched::{Before, Differ};
+
+/// What all the files need.
+pub struct Tools {
+    pub formatter: Formatter,
+    differ: Differ,
+}
 
 /// What happened with a file.
 pub enum Finished {
@@ -58,17 +66,18 @@ fn run() -> Result<u8, String> {
         Action::Version => return print(VERSION).map(|()| 0),
         Action::Format(options) => options,
     };
-    let formatter = Formatter::new(&options.formatter, options.is_in_place)?;
+    let tools =
+        Tools { formatter: Formatter::new(&options.formatter, options.is_in_place)?, differ: Differ::default() };
     let results = match options.staged {
-        true => staged::format(&formatter, &options)?,
-        false => format_in_folder(&formatter, &options)?,
+        true => staged::format(&tools, &options)?,
+        false => format_in_folder(&tools, &options)?,
     };
     report(&results, options.check)
 }
 
-fn format_in_folder(formatter: &Formatter, options: &Options) -> Result<Vec<FileResult>, String> {
+fn format_in_folder(tools: &Tools, options: &Options) -> Result<Vec<FileResult>, String> {
     let files = git::changed_files(options.since.as_deref(), &options.paths)?;
-    let finished = in_parallel(&files, |file| format_file(file, formatter, options.check));
+    let finished = in_parallel(&files, |file| format_file(file, tools, options.check));
     let results = files.into_iter().zip(finished);
     Ok(results.map(|(file, finished)| FileResult { path: file.path, finished }).collect())
 }
@@ -93,11 +102,11 @@ pub fn in_parallel<F: Sync, T: Send>(files: &[F], work: impl Fn(&F) -> T + Sync)
     results.into_iter().map(|(_, result)| result).collect()
 }
 
-fn format_file(file: &ChangedFile, formatter: &Formatter, check: bool) -> Result<Finished, String> {
+fn format_file(file: &ChangedFile, tools: &Tools, check: bool) -> Result<Finished, String> {
     let Some(current) = disk::read(&file.path)? else {
         return Ok(Finished::Nothing);
     };
-    let Some(outcome) = format_text(&file.path, &file.base, &current, formatter)? else {
+    let Some(outcome) = format_text(&file.path, &file.text_before(&current)?, &current, tools)? else {
         return Ok(Finished::Nothing);
     };
     if !check && outcome.text != current {
@@ -107,13 +116,15 @@ fn format_file(file: &ChangedFile, formatter: &Formatter, check: bool) -> Result
 }
 
 /// `None` if the text is the same as before, or if it is not a text.
-pub fn format_text(path: &str, base: &[u8], current: &[u8], formatter: &Formatter) -> Result<Option<Outcome>, String> {
-    if current == base || current.contains(&0) {
+pub fn format_text(path: &str, before: &[u8], current: &[u8], tools: &Tools) -> Result<Option<Outcome>, String> {
+    if current == before || current.contains(&0) {
         return Ok(None);
     }
+    let formatter = &tools.formatter;
     let formatted = formatter.format(path, current)?;
     let mut judge = SameFormat { formatter, path, formatted: &formatted, formatted_twice: None };
-    Ok(Some(choice::format_touched(base, current, &formatted, &mut judge)))
+    let before = Before::new(before, &tools.differ);
+    choice::format_touched(|text| before.touched_lines(text), current, &formatted, &mut judge).map(Some)
 }
 
 /// One file that fails does not stop the others.

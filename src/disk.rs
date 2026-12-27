@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::{fs, io, process};
+use std::{env, fs, io, process};
 
 /// Somebody may stop the program before it deletes its copies. They are never files of the person.
 pub const COPY_PREFIX: &str = ".mylines-";
@@ -74,6 +74,40 @@ impl Replacement {
         }
         fs::rename(&self.copy.path, &self.target).map_err(cannot_write)
     }
+}
+
+/// A folder outside of the project, deleted at the end.
+pub struct TemporaryFolder {
+    pub path: PathBuf,
+}
+
+impl TemporaryFolder {
+    pub fn new() -> Result<Self, String> {
+        static COUNT: AtomicUsize = AtomicUsize::new(0);
+        let count = COUNT.fetch_add(1, Ordering::Relaxed);
+        let path = env::temp_dir().join(format!("mylines-{}-{count}", process::id()));
+        private_folder().create(&path).map_err(|error| format!("cannot make '{}': {error}", path.display()))?;
+        Ok(TemporaryFolder { path })
+    }
+
+    pub fn write(&self, name: &str, text: &[u8]) -> Result<(), String> {
+        fs::write(self.path.join(name), text).map_err(|error| format!("cannot write in the temporary folder: {error}"))
+    }
+}
+
+impl Drop for TemporaryFolder {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.path);
+    }
+}
+
+/// The code may be private, and other users can read the folder of the system.
+fn private_folder() -> fs::DirBuilder {
+    #[allow(unused_mut)]
+    let mut builder = fs::DirBuilder::new();
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+    builder
 }
 
 fn cannot_write(error: io::Error) -> String {
