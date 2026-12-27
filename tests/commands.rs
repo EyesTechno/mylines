@@ -128,6 +128,25 @@ fn only_the_given_paths_are_read() {
     assert_eq!(output_of(&repository.run(&[RUSTFMT, "*.rs"])), "src/new.rs:1\n");
 }
 
+/// Without this, a name with a mistake looks like a file where all is well.
+#[test]
+fn a_path_that_cannot_have_changes_is_an_error() {
+    let repository = Repository::with_old_code("wrong_paths");
+    repository.write("src/new.rs", "fn a() {}\n");
+    let missing = repository.run(&[RUSTFMT, "cod.rs"]);
+    assert_eq!(error_of(&missing), "mylines: 'cod.rs' does not exist\n");
+    assert_eq!(missing.status.code(), Some(2));
+    assert!(error_of(&repository.run_in("src", &[RUSTFMT, "../code.rs"])).contains("not inside the current folder"));
+}
+
+#[test]
+fn a_deleted_file_and_a_pattern_without_files_are_not_errors() {
+    let repository = Repository::with_old_code("empty_paths");
+    fs::remove_file(repository.0.join("code.rs")).unwrap();
+    let output = repository.run(&[RUSTFMT, "code.rs", "*.txt"]);
+    assert_eq!((output.status.code(), error_of(&output).as_str()), (Some(0), ""));
+}
+
 #[test]
 fn the_copy_of_a_run_that_was_stopped_is_not_a_new_file() {
     let repository = Repository::with_old_code("copies");

@@ -15,6 +15,7 @@ mod indent;
 mod lines;
 mod merge;
 mod options;
+mod paths;
 mod process;
 mod program;
 mod staged;
@@ -71,6 +72,7 @@ fn run() -> Result<u8, String> {
         Action::Version => return print(VERSION).map(|()| 0),
         Action::Format(options) => options,
     };
+    paths::check(&options.paths)?;
     let tools =
         Tools { formatter: Formatter::new(&options.formatter, options.is_in_place)?, differ: Differ::default() };
     let results = match options.staged {

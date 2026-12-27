@@ -51,12 +51,12 @@ It needs git.
 Give it the command of your formatter, in quotes, and which files:
 
 ```bash
-mylines "black -q -" '*.py'
-mylines "ruff format --stdin-filename {} -" '*.py'
+mylines "black -q -" "*.py"
+mylines "ruff format --stdin-filename {} -" "*.py"
 mylines "npx prettier --stdin-filepath {}" src/
-mylines "clang-format --assume-filename={}" '*.c' '*.h'
-mylines "rustfmt --edition 2021" '*.rs'
-mylines "shfmt -i 2" '*.sh'
+mylines "clang-format --assume-filename={}" "*.c" "*.h"
+mylines "rustfmt --edition 2021" "*.rs"
+mylines "shfmt -i 2" "*.sh"
 ```
 
 The command has to read the code and write the result, as all of these do. `{}` is the path of the file. If it writes something else, such as the messages of a linter, `mylines` says so and changes nothing. But do not give it a command that rewrites the whole project, such as `cargo fmt`: it would do that.
@@ -64,7 +64,7 @@ The command has to read the code and write the result, as all of these do. `{}` 
 If yours only rewrites files, add `--in-place`:
 
 ```bash
-mylines --in-place "dprint fmt" '*.ts'
+mylines --in-place "dprint fmt" "*.ts"
 mylines --in-place "./scripts/format.sh" src/
 ```
 
@@ -73,8 +73,8 @@ It gets the path of a copy, at the end of the command or where you put `{}`. The
 Your lines are the ones that `git diff` shows as added: by default, the ones that are not in the last commit. In a branch or in CI, `--since` adds the ones in its commits:
 
 ```bash
-mylines --since origin/main "black -q -" '*.py'           # all the lines of this branch
-mylines --check --since origin/main "black -q -" '*.py'   # change nothing, and fail if one needs format
+mylines --since origin/main "black -q -" "*.py"           # all the lines of this branch
+mylines --check --since origin/main "black -q -" "*.py"   # change nothing, and fail if one needs format
 ```
 
 In GitHub Actions, `actions/checkout` needs `fetch-depth: 0` for that.
@@ -86,7 +86,7 @@ In GitHub Actions, `actions/checkout` needs `fetch-depth: 0` for that.
 With [husky](https://typicode.github.io/husky/), in `.husky/pre-commit`:
 
 ```bash
-mylines --staged "npx prettier --stdin-filepath {}" '*.js' '*.ts'
+mylines --staged "npx prettier --stdin-filepath {}" "*.js" "*.ts"
 ```
 
 With [lefthook](https://lefthook.dev), in `lefthook.yml`:
@@ -94,7 +94,7 @@ With [lefthook](https://lefthook.dev), in `lefthook.yml`:
 ```yaml
 pre-commit:
   jobs:
-    - run: mylines --staged "npx prettier --stdin-filepath {}" '*.js' '*.ts'
+    - run: mylines --staged "npx prettier --stdin-filepath {}" "*.js" "*.ts"
 ```
 
 With [pre-commit](https://pre-commit.com), which installs `mylines` but not your formatter. It already hides what is not staged, so here without `--staged`:
