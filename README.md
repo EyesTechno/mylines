@@ -125,7 +125,7 @@ With [pre-commit](https://pre-commit.com), which installs `mylines` but not your
 ```yaml
 repos:
   - repo: https://github.com/EyesTechno/mylines
-    rev: v0.2.1
+    rev: v1.0.0
     hooks:
       - id: mylines
         args: ["black -q -"]
