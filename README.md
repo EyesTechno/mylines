@@ -125,14 +125,14 @@ With [pre-commit](https://pre-commit.com), which installs `mylines` but not your
 ```yaml
 repos:
   - repo: https://github.com/EyesTechno/mylines
-    rev: v0.1.0
+    rev: v0.2.0
     hooks:
       - id: mylines
         args: ["black -q -"]
         files: \.py$
 ```
 
-`pre-commit autoupdate --bleeding-edge` puts the last commit in `rev`. As with other formatters there, the first commit fails and you stage the result. In CI, `pre-commit run --from-ref origin/main --to-ref HEAD` looks at the lines of the branch.
+As with other formatters there, the first commit fails and you stage the result. In CI, `pre-commit run --from-ref origin/main --to-ref HEAD` looks at the lines of the branch.
 
 When it is not surely safe, `--staged` leaves the file alone and says why: for example, if you changed a staged line again, or with Git LFS. It does nothing for `git commit PATH`, and when lefthook has hidden a part of a file.
 
