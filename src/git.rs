@@ -24,6 +24,7 @@ pub struct ChangedFile {
     pub path: String,
     /// The name for git of the text before, or `None` for a new file.
     before: Option<String>,
+    pub has_conflict: bool,
 }
 
 /// The text that a file had before the changes of the person.
@@ -64,6 +65,9 @@ fn removes_crlf(path: &str) -> Result<bool, String> {
 pub fn changed_files(since: Option<&str>, paths: &[String]) -> Result<Vec<ChangedFile>, String> {
     let commit = first_commit(since)?;
     let mut files = tracked_files(&commit, paths)?;
+    for path in with_conflicts(paths)?.split_terminator('\0') {
+        files.iter_mut().filter(|file| file.path == path).for_each(|file| file.has_conflict = true);
+    }
     files.extend(new_files(paths)?);
     if files.iter().any(|file| file.before.is_none()) {
         let mut moved = moved_files_in_folder(&commit, &files)?;
@@ -72,6 +76,15 @@ pub fn changed_files(since: Option<&str>, paths: &[String]) -> Result<Vec<Change
         }
     }
     Ok(files)
+}
+
+fn with_conflicts(paths: &[String]) -> Result<String, String> {
+    git(&["diff", "--name-only", "-z", "--relative", "--diff-filter=U"], paths).map(names)
+}
+
+/// Until the commit of a merge, the lines of the other branch look like changes of the person.
+pub fn is_merging() -> bool {
+    git(&["rev-parse", "--verify", "--quiet", "MERGE_HEAD"], &[]).is_ok()
 }
 
 /// Without `git mv` or `git add`, git shows a file that moved as a deleted one and another that it does
@@ -104,13 +117,13 @@ fn index_with(new_names: Vec<&str>) -> Result<TemporaryFolder, String> {
 /// A file that may have changes that are not saved. `None` if git ignores it.
 pub fn file_in_editor(since: Option<&str>, path: &str) -> Result<Option<ChangedFile>, String> {
     let name = format!("{}:./{path}", first_commit(since)?);
-    if git(&["cat-file", "-e", &name], &[]).is_ok() {
-        return Ok(Some(ChangedFile { path: path.to_string(), before: Some(name) }));
+    let only_this = [format!(":(literal){path}")];
+    let is_in_commit = git(&["cat-file", "-e", &name], &[]).is_ok();
+    if is_in_commit || !Path::new(path).exists() {
+        let has_conflict = !with_conflicts(&only_this)?.is_empty();
+        return Ok(Some(ChangedFile { path: path.to_string(), before: is_in_commit.then_some(name), has_conflict }));
     }
-    if !Path::new(path).exists() {
-        return Ok(Some(ChangedFile { path: path.to_string(), before: None }));
-    }
-    Ok(changed_files(since, &[format!(":(literal){path}")])?.pop())
+    Ok(changed_files(since, &only_this)?.pop())
 }
 
 /// The changes of the person start after this one.
@@ -146,7 +159,7 @@ fn tracked_files(commit: &str, paths: &[String]) -> Result<Vec<ChangedFile>, Str
         let has_new_path = status.starts_with(['R', 'C']);
         let path = if has_new_path { fields.next().unwrap_or(old_path) } else { old_path };
         let before = (status != NEW).then(|| format!("{commit}:./{old_path}"));
-        files.push(ChangedFile { path: path.to_string(), before });
+        files.push(ChangedFile { path: path.to_string(), before, has_conflict: false });
     }
     Ok(files)
 }
@@ -178,7 +191,8 @@ fn new_files(paths: &[String]) -> Result<Vec<ChangedFile>, String> {
     let output = names(git(&["ls-files", "--others", "--exclude-standard", "-z"], paths)?);
     let is_copy = |path: &&str| path.split('/').any(|name| name.starts_with(COPY_PREFIX));
     let paths = output.split_terminator('\0').filter(|path| !is_copy(path));
-    Ok(paths.map(|path| ChangedFile { path: path.to_string(), before: None }).collect())
+    let file = |path: &str| ChangedFile { path: path.to_string(), before: None, has_conflict: false };
+    Ok(paths.map(file).collect())
 }
 
 pub fn git(options: &[&str], paths: &[String]) -> Result<Vec<u8>, String> {

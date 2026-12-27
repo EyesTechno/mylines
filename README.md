@@ -79,6 +79,8 @@ mylines --check --since origin/main "black -q -" "*.py"   # change nothing, and 
 
 In GitHub Actions, `actions/checkout` needs `fetch-depth: 0` for that.
 
+In the middle of a merge it does nothing, because the lines of the other branch would look like yours. A file with a conflict stays as it is.
+
 ## In an editor
 
 With `--stdin-filepath`, `mylines` reads the code of a file, also if it is not saved, and writes all of it with your lines formatted. It does not touch the file:
@@ -132,7 +134,7 @@ repos:
 
 `pre-commit autoupdate --bleeding-edge` puts the last commit in `rev`. As with other formatters there, the first commit fails and you stage the result. In CI, `pre-commit run --from-ref origin/main --to-ref HEAD` looks at the lines of the branch.
 
-When it is not surely safe, `--staged` leaves the file alone and says why: for example, if you changed a staged line again, or with Git LFS. It does nothing in a merge, for `git commit PATH`, and when lefthook has hidden a part of a file.
+When it is not surely safe, `--staged` leaves the file alone and says why: for example, if you changed a staged line again, or with Git LFS. It does nothing for `git commit PATH`, and when lefthook has hidden a part of a file.
 
 ## Why not just keep the parts of the diff that touch my lines?
 

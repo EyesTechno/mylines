@@ -52,6 +52,18 @@ fn code_without_changes_and_an_ignored_file_come_back_as_they_were() {
 }
 
 #[test]
+fn in_a_merge_the_code_comes_back_as_it_was() {
+    let repository = Repository::with_old_code("editor_merge");
+    repository.git(&["switch", "--quiet", "--create=other"]);
+    repository.write("other.rs", "fn a( ) {}\n");
+    repository.commit();
+    repository.git(&["switch", "--quiet", "main"]);
+    repository.git(&["merge", "--quiet", "--no-ff", "--no-commit", "other"]);
+    let code = OLD_CODE.replace("let b=2;", "let b=5;");
+    assert_eq!(output_of(&repository.edit("code.rs", &code)), code);
+}
+
+#[test]
 fn code_with_an_error_gives_a_failure_and_no_text() {
     let repository = Repository::with_old_code("editor_error");
     let output = repository.edit("code.rs", "fn first( {\n");

@@ -56,6 +56,8 @@ const FAILURE: u8 = 2;
 const PRE_COMMIT_START_VARIABLE: &str = "PRE_COMMIT_FROM_REF";
 /// A reason to leave a file alone.
 pub const STRANGE_NAME: &str = "its name is not UTF-8";
+/// Another one, because some formatters would take the marks of git for text.
+pub const CONFLICT: &str = "it has a conflict";
 
 fn main() -> ExitCode {
     match run() {
@@ -80,6 +82,12 @@ fn run() -> Result<u8, String> {
         Tools { formatter: Formatter::new(&options.formatter, options.is_in_place)?, differ: Differ::default() };
     if let Some(path) = &options.path_in_editor {
         return editor::format(path, &tools, &options).map(|()| 0);
+    }
+    if git::is_merging() {
+        eprintln!(
+            "mylines: nothing formatted, because this is a merge, and the lines of the other branch are not yours"
+        );
+        return Ok(0);
     }
     let results = match options.staged {
         true => staged::format(&tools, &options)?,
@@ -117,6 +125,9 @@ pub fn in_parallel<F: Sync, T: Send>(files: &[F], work: impl Fn(&F) -> T + Sync)
 }
 
 fn format_file(file: &ChangedFile, tools: &Tools, check: bool) -> Result<Finished, String> {
+    if file.has_conflict {
+        return Ok(Finished::LeftAlone(CONFLICT.to_string()));
+    }
     if git::is_strange_name(&file.path) {
         return Ok(Finished::LeftAlone(STRANGE_NAME.to_string()));
     }
