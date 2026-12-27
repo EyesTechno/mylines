@@ -3,7 +3,7 @@
 
 use crate::git::git;
 use std::fs;
-use std::path::{Component, Path};
+use std::path::{Component, Path, PathBuf};
 
 /// With one of these, git takes a path for a pattern.
 const PATTERN_MARKS: [char; 3] = ['*', '?', '['];
@@ -23,14 +23,31 @@ pub fn check(paths: &[String]) -> Result<(), String> {
     Ok(())
 }
 
+/// The path of a file as git gives it, such as `src/a.py`. Editors give the whole one.
+pub fn from_current_folder(path: &str) -> Result<String, String> {
+    let given = Path::new(path);
+    let inside = match given.is_absolute() {
+        true => whole_place(given).and_then(|place| {
+            let folder = fs::canonicalize(".").ok()?;
+            place.strip_prefix(folder).ok().map(Path::to_path_buf)
+        }),
+        false => Some(given.to_path_buf()).filter(|given| !is_outside(given)),
+    };
+    let inside = inside.ok_or_else(|| format!("'{path}' is not inside the current folder"))?;
+    let names = inside.components().filter(|component| *component != Component::CurDir);
+    Ok(names.map(|name| name.as_os_str().to_string_lossy()).collect::<Vec<_>>().join("/"))
+}
+
+/// Without links on the way to it. The file itself may not exist yet.
+fn whole_place(path: &Path) -> Option<PathBuf> {
+    let parent = fs::canonicalize(path.parent().unwrap_or(path)).ok()?;
+    Some(path.file_name().map_or(parent.clone(), |name| parent.join(name)))
+}
+
 fn is_outside(path: &Path) -> bool {
     if path.is_absolute() {
-        let folder = fs::canonicalize(".");
-        let place = fs::canonicalize(path.parent().unwrap_or(path)).map(|parent| match path.file_name() {
-            Some(name) => parent.join(name),
-            None => parent,
-        });
-        return matches!((folder, place), (Ok(folder), Ok(place)) if !place.starts_with(&folder));
+        let folder = fs::canonicalize(".").ok();
+        return folder.zip(whole_place(path)).is_some_and(|(folder, place)| !place.starts_with(folder));
     }
     let mut depth = 0;
     path.components().any(|component| {

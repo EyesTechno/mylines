@@ -8,6 +8,7 @@ use std::thread;
 mod answer;
 mod choice;
 mod disk;
+mod editor;
 mod edits;
 mod formatter;
 mod git;
@@ -75,6 +76,9 @@ fn run() -> Result<u8, String> {
     paths::check(&options.paths)?;
     let tools =
         Tools { formatter: Formatter::new(&options.formatter, options.is_in_place)?, differ: Differ::default() };
+    if let Some(path) = &options.path_in_editor {
+        return editor::format(path, &tools, &options).map(|()| 0);
+    }
     let results = match options.staged {
         true => staged::format(&tools, &options)?,
         false => format_in_folder(&tools, &options)?,
@@ -150,17 +154,21 @@ fn report(results: &[FileResult], check: bool) -> Result<u8, String> {
             Ok(Finished::LeftAlone(reason)) => eprintln!("mylines: {path} not formatted, because {reason}"),
             Ok(Finished::Formatted(outcome)) => {
                 if !outcome.changed.is_empty() {
-                    print(&format!("{path}:{}\n", line_numbers(&outcome.changed)))?;
+                    print(format!("{path}:{}\n", line_numbers(&outcome.changed)))?;
                     code = if check { code.max(NEEDS_FORMAT) } else { code };
                 }
-                if !outcome.left.is_empty() {
-                    let left = line_numbers(&outcome.left);
-                    eprintln!("mylines: {path}:{left} not formatted, because too many other lines would change");
-                }
+                say_what_is_left(path, outcome);
             }
         }
     }
     Ok(code)
+}
+
+pub fn say_what_is_left(path: &str, outcome: &Outcome) {
+    if !outcome.left.is_empty() {
+        let left = line_numbers(&outcome.left);
+        eprintln!("mylines: {path}:{left} not formatted, because too many other lines would change");
+    }
 }
 
 /// `3,8-10` for people, who count from 1.
@@ -180,9 +188,9 @@ fn line_numbers(ranges: &[Range<usize>]) -> String {
 }
 
 /// `mylines ... | head -1` closes the pipe early, and that is not a failure.
-fn print(text: &str) -> Result<(), String> {
+pub fn print(text: impl AsRef<[u8]>) -> Result<(), String> {
     let mut output = io::stdout();
-    match output.write_all(text.as_bytes()).and_then(|()| output.flush()) {
+    match output.write_all(text.as_ref()).and_then(|()| output.flush()) {
         Err(error) if error.kind() == io::ErrorKind::BrokenPipe => std::process::exit(0),
         written => written.map_err(|error| error.to_string()),
     }
