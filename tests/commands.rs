@@ -37,6 +37,26 @@ fn a_line_that_needs_other_lines_takes_them_too() {
     assert_eq!(repository.formatted(code), "fn a() {\n  call(10, 2);\n  let b=1;\n}\n");
 }
 
+#[test]
+fn a_line_that_would_change_many_others_stays_and_the_message_says_why() {
+    // It adds spaces around `=`, and deletes a text where only some of them have spaces.
+    const ALL_OR_NOTHING: &str = concat!(
+        r#"git -c 'alias.tidy=!sed -e ":all" -e "N" -e "\$!ball" -e "/ = .*[a-z]=/d" -e "/[a-z]=.* = /d" "#,
+        r#"-e "s/\([a-z]\)=/\1 = /g"' tidy"#
+    );
+    let old_code = "a=1\n".repeat(22);
+    let repository = Repository::new("many_others");
+    repository.write("code.txt", &old_code);
+    repository.commit();
+    let code = old_code.replacen("a=1", "b=1", 1);
+    repository.write("code.txt", &code);
+    let output = repository.run(&[ALL_OR_NOTHING]);
+    let message = "mylines: code.txt:1 not formatted, because more than 20 lines that are not yours would change \
+                   with it. To accept that, run the formatter on the whole file\n";
+    assert_eq!(error_of(&output), message);
+    assert_eq!(repository.read("code.txt"), code);
+}
+
 /// With this size, the formatter runs twice at the same time.
 #[test]
 fn a_large_file_gets_format_only_in_the_changed_line() {
