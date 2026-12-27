@@ -168,6 +168,32 @@ fn a_command_that_writes_nothing_is_an_error() {
     assert!(error_of(&output).contains("it wrote nothing"), "{}", error_of(&output));
 }
 
+/// Runs a command that is not a formatter for the input, which has to say this and change nothing.
+fn assert_refused(repository: &Repository, command: &str, reason: &str) {
+    let code = format!("{OLD_CODE}\nfn third() {{}}\nfn  fourth() {{}}\n");
+    repository.write("code.rs", &code);
+    let output = repository.run(&[command]);
+    assert!(error_of(&output).contains(reason), "{command}: {}", error_of(&output));
+    assert_eq!((output.status.code(), output_of(&output).as_str()), (Some(2), ""), "{command}");
+    assert_eq!(repository.read("code.rs"), code, "{command}");
+}
+
+#[test]
+fn a_message_never_takes_the_place_of_the_code() {
+    let repository = Repository::with_old_code("message");
+    assert_refused(&repository, "git --version", "but it wrote: git version");
+    assert_refused(&repository, "git hash-object --stdin", "has to write the code with format");
+    #[cfg(unix)]
+    assert_refused(&repository, r#"sh -c 'x=$(cat); echo "$x"; echo "$x"'"#, "has to write the code with format");
+}
+
+#[test]
+fn a_command_that_reads_or_rewrites_the_file_does_not_get_it() {
+    let repository = Repository::with_old_code("reads_the_file");
+    assert_refused(&repository, "rustfmt {}", "'rustfmt' rewrites files, so it needs --in-place");
+    assert_refused(&repository, "rustfmt --emit stdout {}", "but it reads a file");
+}
+
 #[test]
 fn an_unknown_formatter_and_a_missing_one_are_errors() {
     let repository = Repository::with_old_code("no_formatter");

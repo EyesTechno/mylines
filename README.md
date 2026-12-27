@@ -59,7 +59,7 @@ mylines "rustfmt --edition 2021" '*.rs'
 mylines "shfmt -i 2" '*.sh'
 ```
 
-The command has to read the code and write the result, as all of these do. `{}` is the path of the file.
+The command has to read the code and write the result, as all of these do. `{}` is the path of the file. If it writes something else, such as the messages of a linter, `mylines` says so and changes nothing. But do not give it a command that rewrites the whole project, such as `cargo fmt`: it would do that.
 
 If yours only rewrites files, add `--in-place`:
 

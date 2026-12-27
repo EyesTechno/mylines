@@ -1,12 +1,15 @@
 //! The command of the formatter.
 
+use crate::answer::{self, Answer::*};
 use crate::choice::Judge;
-use crate::disk::Copy;
+use crate::disk::{Copy, TemporaryFolder};
 use crate::lines;
 use crate::process::output_with_input;
 use crate::program;
 use std::fs;
+use std::path::Path;
 use std::process::Command;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 /// In the command, this is the path of the file.
 const PATH_MARK: &str = "{}";
@@ -17,6 +20,8 @@ pub struct Formatter {
     arguments: Vec<String>,
     /// It does not read the code from its input: it rewrites a file.
     is_in_place: bool,
+    /// It has already read a code from its input and written it with format.
+    is_proven: AtomicBool,
 }
 
 impl Formatter {
@@ -27,7 +32,53 @@ impl Formatter {
         if is_in_place && !arguments.iter().any(|argument| argument.contains(PATH_MARK)) {
             arguments.push(PATH_MARK.to_string());
         }
-        Ok(Formatter { program, arguments, is_in_place })
+        Ok(Formatter { program, arguments, is_in_place, is_proven: AtomicBool::new(false) })
+    }
+
+    /// As `format`, for the first time with a file, when the command may not be a formatter at all.
+    pub fn format_code(&self, path: &str, code: &[u8]) -> Result<Vec<u8>, String> {
+        if !self.is_in_place && !self.is_proven.load(Ordering::Relaxed) {
+            self.check_that_it_needs_its_input(path, code)?;
+        }
+        let formatted = self.format(path, code)?;
+        if !self.is_code(path, code, &formatted) {
+            let message = first_lines(&formatted);
+            return Err(format!("'{}' has to write the code with format, but it wrote: {message}", self.program));
+        }
+        self.is_proven.store(true, Ordering::Relaxed);
+        Ok(formatted)
+    }
+
+    /// `black -q {}` would rewrite the whole file of the person, and with `prettier {}`, which reads it
+    /// from the disk, no result can be checked. So the command first gets a copy, and an empty input.
+    fn check_that_it_needs_its_input(&self, path: &str, code: &[u8]) -> Result<(), String> {
+        let folder = TemporaryFolder::new()?;
+        let name = Path::new(path).file_name().unwrap_or_default().to_string_lossy();
+        folder.write(&name, code)?;
+        let copy = folder.path.join(&*name);
+        let output = self.run(&copy.to_string_lossy(), &[]);
+        if fs::read(&copy).ok().as_deref() != Some(code) {
+            return Err(format!("'{}' rewrites files, so it needs --in-place", self.program));
+        }
+        let is_code = |output: Vec<u8>| answer::has_words(&output) && answer::compare(code, &output) != SomethingElse;
+        if output.is_ok_and(is_code) {
+            return Err(format!(
+                "'{}' has to read the code from its input, but it reads a file. It may have an option for that, \
+                 such as --stdin-filepath {PATH_MARK}",
+                self.program
+            ));
+        }
+        Ok(())
+    }
+
+    /// A formatter can read what it writes, and then it has little to change. A linter or a list of
+    /// changes may repeat most of the code, but not as code.
+    fn is_code(&self, path: &str, code: &[u8], formatted: &[u8]) -> bool {
+        match answer::compare(code, formatted) {
+            Code => true,
+            SomethingElse => false,
+            Doubtful => self.format(path, formatted).is_ok_and(|again| answer::compare(formatted, &again) == Code),
+        }
     }
 
     pub fn format(&self, path: &str, text: &[u8]) -> Result<Vec<u8>, String> {
