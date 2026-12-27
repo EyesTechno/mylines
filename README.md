@@ -79,6 +79,8 @@ mylines --check --since origin/main "black -q -" '*.py'   # change nothing, and 
 
 In GitHub Actions, `actions/checkout` needs `fetch-depth: 0` for that.
 
+In the middle of a merge it does nothing, because the lines of the other branch would look like yours. A file with a conflict stays as it is.
+
 ## In a commit hook
 
 `--staged` looks only at the lines that are staged. The format goes to what is staged and to the file in the folder. Nothing else is staged, and what you have not staged stays as it was, also in the same file.
@@ -111,7 +113,7 @@ repos:
 
 `pre-commit autoupdate --bleeding-edge` puts the last commit in `rev`. As with other formatters there, the first commit fails and you stage the result.
 
-When it is not surely safe, `--staged` leaves the file alone and says why: for example, if you changed a staged line again, or with Git LFS. It does nothing in a merge, for `git commit PATH`, and when lefthook has hidden a part of a file.
+When it is not surely safe, `--staged` leaves the file alone and says why: for example, if you changed a staged line again, or with Git LFS. It does nothing for `git commit PATH`, and when lefthook has hidden a part of a file.
 
 ## Why not just keep the parts of the diff that touch my lines?
 

@@ -252,8 +252,11 @@ fn a_file_with_a_conflict_is_left_alone() {
     assert!(!picked.status.success());
     let text = repository.read("code.rs");
     let entries = repository.git_output(&["ls-files", "--stage", "code.rs"]);
-    let output = repository.run(&["--staged", RUSTFMT, "code.rs"]);
-    assert_eq!(error_of(&output), "mylines: code.rs not formatted, because it has a conflict\n");
+    for options in [&[][..], &["--staged"], &["--since", "main"]] {
+        let output = repository.run(&[options, &[RUSTFMT, "code.rs"]].concat());
+        assert_eq!(error_of(&output), "mylines: code.rs not formatted, because it has a conflict\n");
+        assert_eq!(output.status.code(), Some(0));
+    }
     assert_eq!(repository.read("code.rs"), text);
     assert_eq!(repository.git_output(&["ls-files", "--stage", "code.rs"]), entries);
 }
@@ -265,6 +268,9 @@ fn in_a_merge_nothing_gets_format() {
     assert!(!merged.status.success());
     repository.stage("code.rs", &with_line_3("let b=33;"));
     repository.leaves_alone("two.rs", "nothing formatted, because this is a merge");
+    let output = repository.run(&[RUSTFMT]);
+    assert!(error_of(&output).contains("nothing formatted, because this is a merge"), "{}", error_of(&output));
+    assert_eq!(repository.read("two.rs"), "fn a( ) {}\n");
 }
 
 #[test]

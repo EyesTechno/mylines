@@ -50,6 +50,8 @@ pub struct FileResult {
 const VERSION: &str = concat!("mylines ", env!("CARGO_PKG_VERSION"), "\n");
 const NEEDS_FORMAT: u8 = 1;
 const FAILURE: u8 = 2;
+/// A reason to leave a file alone. Some formatters would take the marks of git for text.
+pub const CONFLICT: &str = "it has a conflict";
 
 fn main() -> ExitCode {
     match run() {
@@ -67,6 +69,12 @@ fn run() -> Result<u8, String> {
         Action::Version => return print(VERSION).map(|()| 0),
         Action::Format(options) => options,
     };
+    if git::is_merging() {
+        eprintln!(
+            "mylines: nothing formatted, because this is a merge, and the lines of the other branch are not yours"
+        );
+        return Ok(0);
+    }
     let tools =
         Tools { formatter: Formatter::new(&options.formatter, options.is_in_place)?, differ: Differ::default() };
     let results = match options.staged {
@@ -104,6 +112,9 @@ pub fn in_parallel<F: Sync, T: Send>(files: &[F], work: impl Fn(&F) -> T + Sync)
 }
 
 fn format_file(file: &ChangedFile, tools: &Tools, check: bool) -> Result<Finished, String> {
+    if file.has_conflict {
+        return Ok(Finished::LeftAlone(CONFLICT.to_string()));
+    }
     let Some(current) = disk::read(&file.path)? else {
         return Ok(Finished::Nothing);
     };

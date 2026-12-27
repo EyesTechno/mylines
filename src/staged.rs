@@ -6,7 +6,7 @@ use crate::disk::{self, Replacement};
 use crate::formatter::{Formatter, SameFormat};
 use crate::git::{current_folder, git, git_with_input, last_commit, moved_files, text, NEW};
 use crate::options::Options;
-use crate::{format_text, in_parallel, merge, FileResult, Finished, Tools};
+use crate::{format_text, in_parallel, merge, FileResult, Finished, Tools, CONFLICT};
 use std::path::Path;
 
 const FILE_MODES: [&str; 2] = ["100644", "100755"];
@@ -73,11 +73,8 @@ pub fn format(tools: &Tools, options: &Options) -> Result<Vec<FileResult>, Strin
     save(files, plans, &options.paths)
 }
 
-/// Three kinds of commit where the format would do harm.
+/// Two kinds of commit where the format would do harm.
 fn reason_to_do_nothing(check: bool) -> Option<&'static str> {
-    if git(&["rev-parse", "--verify", "--quiet", "MERGE_HEAD"], &[]).is_ok() {
-        return Some("this is a merge, and the lines of the other branch are not yours");
-    }
     if check {
         return None;
     }
@@ -149,7 +146,7 @@ fn conversions(files: &[StagedFile]) -> Result<Vec<Option<String>>, String> {
 
 fn plan(file: &StagedFile, tools: &Tools, check: bool) -> Result<Plan, String> {
     if file.status == UNRESOLVED {
-        return Ok(left_alone("it has a conflict"));
+        return Ok(left_alone(CONFLICT));
     }
     let before = if file.status == NEW { Vec::new() } else { content(&file.old_blob)? };
     let staged = content(&file.blob)?;

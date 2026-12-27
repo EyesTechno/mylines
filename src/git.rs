@@ -15,6 +15,7 @@ pub struct ChangedFile {
     pub path: String,
     /// The name for git of the text before, or `None` for a new file.
     before: Option<String>,
+    pub has_conflict: bool,
 }
 
 impl ChangedFile {
@@ -41,8 +42,17 @@ pub fn changed_files(since: Option<&str>, paths: &[String]) -> Result<Vec<Change
         None => last_commit()?,
     };
     let mut files = tracked_files(&commit, paths)?;
+    let conflicts = text(git(&["diff", "--name-only", "-z", "--relative", "--diff-filter=U"], paths)?)?;
+    for path in conflicts.split_terminator('\0') {
+        files.iter_mut().filter(|file| file.path == path).for_each(|file| file.has_conflict = true);
+    }
     files.extend(new_files(paths)?);
     Ok(files)
+}
+
+/// Until the commit of a merge, the lines of the other branch look like changes of the person.
+pub fn is_merging() -> bool {
+    git(&["rev-parse", "--verify", "--quiet", "MERGE_HEAD"], &[]).is_ok()
 }
 
 fn common_commit(reference: &str) -> Result<String, String> {
@@ -70,7 +80,7 @@ fn tracked_files(commit: &str, paths: &[String]) -> Result<Vec<ChangedFile>, Str
         let has_new_path = status.starts_with(['R', 'C']);
         let path = if has_new_path { fields.next().unwrap_or(old_path) } else { old_path };
         let before = (status != NEW).then(|| format!("{commit}:./{old_path}"));
-        files.push(ChangedFile { path: path.to_string(), before });
+        files.push(ChangedFile { path: path.to_string(), before, has_conflict: false });
     }
     if files.iter().any(|file| file.before.is_none()) {
         let mut moved = moved_files(commit, &[])?;
@@ -107,7 +117,8 @@ fn new_files(paths: &[String]) -> Result<Vec<ChangedFile>, String> {
     let output = text(git(&["ls-files", "--others", "--exclude-standard", "-z"], paths)?)?;
     let is_copy = |path: &&str| path.split('/').any(|name| name.starts_with(COPY_PREFIX));
     let paths = output.split_terminator('\0').filter(|path| !is_copy(path));
-    Ok(paths.map(|path| ChangedFile { path: path.to_string(), before: None }).collect())
+    let file = |path: &str| ChangedFile { path: path.to_string(), before: None, has_conflict: false };
+    Ok(paths.map(file).collect())
 }
 
 pub fn git(options: &[&str], paths: &[String]) -> Result<Vec<u8>, String> {
