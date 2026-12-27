@@ -106,19 +106,20 @@ Your lines also have to fit where they are. In a file with two spaces of indenta
 
 ## How well it works
 
-Measured once with the final program, on the last 120 changed files of twelve projects that were not used to write it (1,440 files). Another twelve had shown what to fix before.
+Measured once with the final program, on the last 120 changed files of twelve projects that were not used to write it. Of these 1,440 files, 88 shell scripts are not in the table, because shfmt or bash cannot read them. Other projects had shown what to fix before.
 
 | Formatter | Projects | Lines to format | Formatted | Other lines changed | With the whole file |
 | --- | --- | ---: | ---: | ---: | ---: |
-| Ruff | sympy, web.py, paramiko | 463 | 463 | 53 | 38,250 |
-| Prettier | moment, ws, three.js | 1,507 | 1,495 | 164 | 174,979 |
-| clang-format | libuv, vim, openssl | 1,520 | 1,520 | 143 | 578,376 |
-| shfmt | acme.sh, rbenv, n | 91 | 91 | 13 | 24,113 |
+| Ruff | numpy, ansible, gevent | 279 | 279 | 72 | 59,795 |
+| Prettier | underscore, async, hapi | 908 | 908 | 70 | 75,707 |
+| clang-format | git, htop, goaccess | 1,019 | 1,019 | 127 | 89,282 |
+| shfmt | pyenv, rvm, neofetch | 215 | 215 | 12 | 285,165 |
 
-- The code stayed the same in all of them. That was checked with other parsers: the ones of Python, acorn and bash, and for C by comparing all the characters that are not white space. They pointed at three files, where the only difference was what shfmt always does, such as `` `a` `` to `$(a)`.
-- Keeping only the parts of the diff that touch your lines changed the code in 36 of them.
+- The code stayed the same in all of them. That was checked with other parsers: the ones of Python, acorn and bash, and for C by comparing all the characters that are not white space. They pointed at seven files, where the only difference was what shfmt always does: `${a/b}` to `${a/b/}`.
+- Keeping only the parts of the diff that touch your lines changed the code in 72 of them.
 - A second run never changed anything.
-- The table does not count 573 lines where the formatter would only move an old block to another indentation.
+- The table does not count 593 lines where the formatter would only move an old block to another indentation.
+- `--staged` was tried on the same files, with random changes that were not staged. In 410 files your lines got their format in both places. It left 176 alone, most of them because the random changes were not valid code. No change that was not staged was lost.
 
 ## What it does not do yet
 
