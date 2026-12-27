@@ -5,6 +5,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
 use std::thread;
 
+mod answer;
 mod choice;
 mod disk;
 mod edits;
@@ -121,7 +122,7 @@ pub fn format_text(path: &str, before: &[u8], current: &[u8], tools: &Tools) -> 
         return Ok(None);
     }
     let formatter = &tools.formatter;
-    let formatted = formatter.format(path, current)?;
+    let formatted = formatter.format_code(path, current)?;
     let mut judge = SameFormat { formatter, path, formatted: &formatted, formatted_twice: None };
     let before = Before::new(before, &tools.differ);
     choice::format_touched(|text| before.touched_lines(text), current, &formatted, &mut judge).map(Some)
